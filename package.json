@@ -1,13 +1,14 @@
 {
   "name": "myplayer",
-  "version": "1.3.21",
-  "description": "A black and white Liquid Glass desktop music and video player",
+  "version": "1.4.0",
+  "description": "A black and white Liquid Glass desktop music, video and photo player",
   "main": "src/utilities/main.cjs",
   "author": "MyPlayer",
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron . --player=music",
     "start:music": "electron . --player=music",
+    "start:photos": "electron . --player=photos",
     "prestart:cinema": "node scripts/ensure-mpv.cjs",
     "start:cinema": "electron . --player=cinema",
     "postinstall": "node scripts/patch-mpv-tracks.cjs",
@@ -17,7 +18,10 @@
   },
   "dependencies": {
     "electron-mpv-video": "^0.1.1",
-    "music-metadata": "^11.9.0"
+    "exifr": "^7.1.3",
+    "heic-decode": "^2.1.0",
+    "music-metadata": "^11.9.0",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "electron": "^45.1.0",
@@ -35,7 +39,14 @@
       "THIRD_PARTY_NOTICES.md",
       "node_modules/music-metadata/**/*",
       "node_modules/electron-mpv-video/**/*",
-      "node_modules/node-addon-api/**/*"
+      "node_modules/node-addon-api/**/*",
+      "node_modules/sharp/**/*",
+      "node_modules/@img/**/*",
+      "node_modules/detect-libc/**/*",
+      "node_modules/semver/**/*",
+      "node_modules/heic-decode/**/*",
+      "node_modules/libheif-js/**/*",
+      "node_modules/exifr/**/*"
     ],
     "extraResources": [
       {
@@ -47,12 +58,18 @@
         "to": "mycinema.ico"
       },
       {
+        "from": "assets/myphotos.ico",
+        "to": "myphotos.ico"
+      },
+      {
         "from": "assets/myplayer.ico",
         "to": "myplayer.ico"
       }
     ],
     "asarUnpack": [
-      "node_modules/electron-mpv-video/native/mpv-addon/build/Release/**/*"
+      "node_modules/electron-mpv-video/native/mpv-addon/build/Release/**/*",
+      "node_modules/sharp/**/*",
+      "node_modules/@img/**/*"
     ],
     "npmRebuild": false,
     "win": {

@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: file: blob:; media-src 'self' file: blob:;">
+  <title>MyPhotos</title>
+  <link rel="stylesheet" href="PhotoViewer.css">
+</head>
+<body>
+  <main class="photo-player" id="photoPlayer">
+    <div class="viewer-drag-strip" aria-hidden="true"></div>
+
+    <header class="viewer-topbar">
+      <div class="viewer-top-left">
+        <button class="viewer-pill" id="infoButton" type="button" title="Image information (I)" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.4"/><circle cx="12" cy="7.9" r="1" fill="currentColor" stroke="none"/></svg>
+          <span>Info</span>
+        </button>
+        <button class="viewer-pill" id="editButton" type="button" title="Edit photo (E)" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h6M15 7h5M4 17h5M14 17h6"/><circle cx="12.5" cy="7" r="2.1"/><circle cx="11" cy="17" r="2.1"/></svg>
+          <span>Edit</span>
+        </button>
+      </div>
+
+      <div class="viewer-title">
+        <strong id="viewerTitle">MyPhotos</strong>
+        <span id="viewerSubtitle">Loading photo…</span>
+      </div>
+
+      <div class="viewer-top-right">
+        <button class="viewer-window-button" id="fullscreenButton" type="button" title="Fullscreen (F)" aria-label="Fullscreen">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></svg>
+        </button>
+        <button class="viewer-window-button" id="minimizeButton" type="button" title="Minimize" aria-label="Minimize">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+        </button>
+        <button class="viewer-window-button close-action" id="closeButton" type="button" title="Close" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="viewer-stage" id="viewerStage" aria-label="Photo viewer">
+      <div class="viewer-image-wrap" id="viewerImageWrap">
+        <img id="viewerImage" alt="" draggable="false">
+      </div>
+
+      <div class="viewer-loading" id="viewerLoading" role="status" aria-label="Loading photo"><span></span></div>
+
+      <div class="viewer-error hidden" id="viewerError" role="status">
+        <strong>This photo could not be opened</strong>
+        <span>The file may be damaged, moved or in an unsupported format.</span>
+      </div>
+
+      <button class="viewer-nav prev" id="prevButton" type="button" title="Previous photo (←)" aria-label="Previous photo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6.5-6 5.5 6 5.5"/></svg>
+      </button>
+      <button class="viewer-nav next" id="nextButton" type="button" title="Next photo (→)" aria-label="Next photo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6.5 6 5.5-6 5.5"/></svg>
+      </button>
+
+      <div class="viewer-zoom" id="viewerZoom" role="group" aria-label="Zoom">
+        <button type="button" data-zoom="out" title="Zoom out (−)" aria-label="Zoom out">−</button>
+        <span id="viewerZoomLabel">100%</span>
+        <button type="button" data-zoom="in" title="Zoom in (+)" aria-label="Zoom in">+</button>
+        <button type="button" data-zoom="fit" title="Fit to window (0)" aria-label="Fit to window">Fit</button>
+      </div>
+
+      <div class="edit-view hidden" id="editView">
+        <div class="edit-canvas-wrap" id="editCanvasWrap">
+          <canvas id="editCanvas"></canvas>
+          <div class="crop-layer hidden" id="cropLayer">
+            <div class="crop-box" id="cropBox" data-handle="move">
+              <span class="crop-rule v" aria-hidden="true"></span>
+              <span class="crop-rule h" aria-hidden="true"></span>
+              <span class="crop-handle nw" data-handle="nw"></span>
+              <span class="crop-handle ne" data-handle="ne"></span>
+              <span class="crop-handle sw" data-handle="sw"></span>
+              <span class="crop-handle se" data-handle="se"></span>
+              <span class="crop-handle n" data-handle="n"></span>
+              <span class="crop-handle s" data-handle="s"></span>
+              <span class="crop-handle w" data-handle="w"></span>
+              <span class="crop-handle e" data-handle="e"></span>
+            </div>
+          </div>
+        </div>
+        <div class="edit-preparing hidden" id="editPreparing" role="status"><span></span><small>Preparing the editor…</small></div>
+      </div>
+    </section>
+
+    <aside class="viewer-info hidden" id="viewerInfo" aria-label="Image information">
+      <header class="info-head">
+        <div>
+          <span>Image information</span>
+          <strong id="infoName"></strong>
+        </div>
+        <button class="edit-icon-button" id="infoClose" type="button" title="Close information" aria-label="Close information">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
+        </button>
+      </header>
+      <div class="info-body" id="infoBody"></div>
+      <footer class="info-actions">
+        <button id="infoCopy" type="button">Copy all</button>
+        <button id="infoReveal" type="button">Show in Explorer</button>
+      </footer>
+    </aside>
+
+    <aside class="viewer-edit hidden" id="viewerEdit" aria-label="Edit photo">
+      <header class="edit-head">
+        <div class="edit-title">
+          <strong>Edit photo</strong>
+          <span id="editSubtitle">Adjustments are saved as a new copy</span>
+        </div>
+        <div class="edit-head-actions">
+          <button class="edit-text-button" id="editReset" type="button">Reset</button>
+          <button class="edit-save-button" id="editSave" type="button">Save copy</button>
+          <button class="edit-icon-button" id="editClose" type="button" title="Close editor" aria-label="Close editor">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="edit-body">
+        <nav class="edit-tabs" id="editTabs" aria-label="Editing tools">
+          <button type="button" class="active" data-tool="adjust">Adjust</button>
+          <button type="button" data-tool="filter">Filters</button>
+          <button type="button" data-tool="crop">Crop</button>
+          <button type="button" data-tool="rotate">Rotate</button>
+        </nav>
+
+        <div class="edit-panels">
+          <div class="edit-panel" data-panel="adjust">
+            <label class="edit-slider">
+              <span>Exposure</span>
+              <input type="range" id="editExposure" min="-100" max="100" step="1" value="0">
+              <output id="editExposureValue">0</output>
+            </label>
+            <label class="edit-slider">
+              <span>Contrast</span>
+              <input type="range" id="editContrast" min="-100" max="100" step="1" value="0">
+              <output id="editContrastValue">0</output>
+            </label>
+            <label class="edit-slider">
+              <span>Saturation</span>
+              <input type="range" id="editSaturation" min="-100" max="100" step="1" value="0">
+              <output id="editSaturationValue">0</output>
+            </label>
+            <label class="edit-slider">
+              <span>Warmth</span>
+              <input type="range" id="editWarmth" min="-100" max="100" step="1" value="0">
+              <output id="editWarmthValue">0</output>
+            </label>
+            <label class="edit-slider edit-slider-wide">
+              <span>Fade</span>
+              <input type="range" id="editFade" min="0" max="100" step="1" value="0">
+              <output id="editFadeValue">0</output>
+            </label>
+          </div>
+
+          <div class="edit-panel hidden" data-panel="filter">
+            <div class="edit-filter-grid">
+              <button type="button" class="edit-filter active" data-filter="original">Original</button>
+              <button type="button" class="edit-filter" data-filter="vivid">Vivid</button>
+              <button type="button" class="edit-filter" data-filter="warm">Warm</button>
+              <button type="button" class="edit-filter" data-filter="cool">Cool</button>
+              <button type="button" class="edit-filter" data-filter="mono">Mono</button>
+              <button type="button" class="edit-filter" data-filter="fade">Fade</button>
+              <button type="button" class="edit-filter" data-filter="noir">Noir</button>
+              <button type="button" class="edit-filter" data-filter="pop">Pop</button>
+            </div>
+          </div>
+
+          <div class="edit-panel hidden" data-panel="crop">
+            <div class="edit-crop-actions">
+              <button type="button" class="edit-aspect active" data-aspect="free">Free</button>
+              <button type="button" class="edit-aspect" data-aspect="1">1:1</button>
+              <button type="button" class="edit-aspect" data-aspect="1.3333333">4:3</button>
+              <button type="button" class="edit-aspect" data-aspect="1.5">3:2</button>
+              <button type="button" class="edit-aspect" data-aspect="1.7777778">16:9</button>
+              <button type="button" class="edit-aspect" data-aspect="original">Original</button>
+            </div>
+            <div class="edit-crop-confirm">
+              <button type="button" class="edit-secondary" id="editCropClear">Clear crop</button>
+              <button type="button" class="edit-primary" id="editCropApply">Apply crop</button>
+            </div>
+          </div>
+
+          <div class="edit-panel hidden" data-panel="rotate">
+            <div class="edit-rotate-grid">
+              <button type="button" data-rotate="left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 4.5 9.5 9 14"/><path d="M4.5 9.5h8.2a6 6 0 1 1 0 12H9"/></svg><span>Left</span></button>
+              <button type="button" data-rotate="right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4.5 4.5L15 14"/><path d="M19.5 9.5h-8.2a6 6 0 1 0 0 12H15"/></svg><span>Right</span></button>
+              <button type="button" data-rotate="flip-h"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18"/><path d="M8 7 4 12l4 5M16 7l4 5-4 5"/></svg><span>Flip H</span></button>
+              <button type="button" data-rotate="flip-v"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><path d="M7 8l5-4 5 4M7 16l5 4 5-4"/></svg><span>Flip V</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="edit-foot">
+        <label class="edit-format">Save as
+          <select id="editFormat">
+            <option value="jpeg">JPEG</option>
+            <option value="png">PNG</option>
+          </select>
+        </label>
+        <span id="editHint">Up to 4096 px on the long edge</span>
+      </footer>
+    </aside>
+
+    <div class="viewer-toast" id="viewerToast" role="status" aria-live="polite"></div>
+  </main>
+  <script src="../../utilities/scroll-fade.js"></script>
+  <script type="module" src="PhotoViewer.js"></script>
+</body>
+</html>

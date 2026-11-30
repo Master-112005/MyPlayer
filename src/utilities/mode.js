@@ -1,1 +1,2 @@
-document.documentElement.dataset.appMode = new URLSearchParams(location.search).get('app') === 'cinema' ? 'cinema' : 'music';
+const appMode = new URLSearchParams(location.search).get('app');
+document.documentElement.dataset.appMode = appMode === 'cinema' ? 'cinema' : appMode === 'photos' ? 'photos' : 'music';

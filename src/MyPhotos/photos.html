@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: file: blob:; media-src 'self' file: blob:;">
+  <title>MyPhotos</title>
+  <script src="../utilities/mode.js"></script>
+  <link rel="stylesheet" href="../utilities/styles.css">
+</head>
+<body>
+  <main class="window-shell photos-shell" id="photosShell">
+    <div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
+
+    <section class="photos-view" id="photosView" aria-label="MyPhotos library">
+      <header class="photos-topbar">
+        <div class="photos-brand">
+          <span class="photos-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3.2" y="4.6" width="17.6" height="14.8" rx="3.4"/><circle cx="9" cy="10" r="1.7"/><path d="m4.4 17.4 4.7-4.2 3.2 2.7 3.1-2.5 4.2 4"/></svg>
+          </span>
+          <div><span class="photos-kicker">MY PHOTOS</span><strong>MyPhotos</strong></div>
+        </div>
+        <label class="photos-search" aria-label="Search photos">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.5 15.5 4.2 4.2"/></svg>
+          <input id="photoSearch" type="search" placeholder="Search photos" autocomplete="off" spellcheck="false">
+          <kbd>/</kbd>
+        </label>
+        <div class="photos-window-actions">
+          <label class="photos-sort"><span>Sort</span><select id="photoSort" aria-label="Sort photos"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="name">Name</option></select></label>
+          <button class="icon-button" id="photosSlideshowTop" title="Start slideshow" aria-label="Start slideshow">
+            <svg viewBox="0 0 24 24"><path d="m9 7 9 5-9 5V7Z"/></svg>
+          </button>
+          <button class="icon-button" id="photosSettingsButton" title="Settings" aria-label="Settings" aria-expanded="false">
+            <svg viewBox="0 0 24 24"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0 1.065-2.572c-1.756-.426-1.756-2.924 0-3.35A1.724 1.724 0 0 0 5.382 7.78c-.94-1.543.826-3.31 2.37-2.37.996.608 2.27.078 2.573-1.066z"/><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg>
+          </button>
+          <button class="icon-button" id="photosMinimize" title="Minimize" aria-label="Minimize">
+            <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+          </button>
+          <button class="icon-button close-action" id="photosClose" title="Close" aria-label="Close">
+            <svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="photos-settings hidden" id="photosSettingsPanel" aria-label="MyPhotos settings">
+        <details class="photos-settings-group" id="photoFoldersGroup">
+          <summary class="photos-settings-row">
+            <span class="settings-icon"><svg viewBox="0 0 24 24"><path d="M3.5 7.5h7l2 2h8v8.8a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7V7.5Z"/><path d="M3.5 7.5V5.8A1.8 1.8 0 0 1 5.3 4h4.2l2 2h7.3a1.7 1.7 0 0 1 1.7 1.5"/></svg></span>
+            <span><strong>Photo folders</strong><small>Add folders or an Apple Photos library</small></span>
+            <span class="settings-chevron"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></span>
+          </summary>
+          <button class="settings-action photos-folder-add-action" id="photoFolderButton" type="button">Add folders</button>
+          <div class="photos-folder-options"><div class="photo-folder-list" id="photoFolderList" hidden></div></div>
+        </details>
+        <div class="photos-settings-row">
+          <span class="settings-icon"><svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M5.6 9a7 7 0 0 1 12-2L20 12M4 12l2.4 5a7 7 0 0 0 12-2"/></svg></span>
+          <span><strong>Refresh library</strong><small>Rescan every added folder</small></span>
+          <button class="settings-action" id="refreshPhotoLibrary">Refresh</button>
+        </div>
+        <div class="photos-settings-row">
+          <span class="settings-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>
+          <span><strong>Slideshow speed</strong><small>How long each photo stays on screen</small></span>
+          <label class="photos-interval"><select id="photoSlideInterval" aria-label="Slideshow interval"><option value="3000">3 sec</option><option value="5000">5 sec</option><option value="8000">8 sec</option><option value="12000">12 sec</option></select></label>
+        </div>
+        <div class="photos-settings-row">
+          <span class="settings-icon"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m5 17 4.5-4 3 2.6 3-2.4 3.5 3.6"/></svg></span>
+          <span><strong>Windows photo app</strong><small>Set MyPhotos as your default photo viewer</small></span>
+          <button class="settings-action" id="photoDefaultApps">Open</button>
+        </div>
+        <div class="photos-formats">
+          <strong>Every photo format</strong>
+          <small>JPG · PNG · GIF · WebP · AVIF · BMP · ICO · SVG · TIFF · HEIC/HEIF · DNG · Apple ProRAW · CR2/CR3 · NEF · ARW · ORF · RW2 · RAF · PEF · SRW and more. Apple Photos libraries are read from their originals folder.</small>
+        </div>
+      </section>
+
+      <div class="photos-toolbar">
+        <div class="photos-chips" id="photoFolderChips" role="tablist" aria-label="Filter by folder"></div>
+        <div class="photos-toolbar-right">
+          <button class="photos-resume hidden" id="photoResume" type="button" title="Continue where you left off"></button>
+        </div>
+      </div>
+
+      <div class="photos-summary"><span id="photoSummary">No photos yet</span><span class="photos-summary-hint">Tip: HEIC, DNG and camera RAW open in the MyPhotos viewer</span></div>
+
+      <div class="photos-library" id="photosLibrary">
+        <div class="photo-grid" id="photoGrid"></div>
+        <div class="photos-empty hidden" id="photosEmpty">
+          <span class="photos-empty-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><rect x="6" y="10" width="36" height="28" rx="6"/><circle cx="17" cy="20" r="3"/><path d="m8 34 10-9 7 6 6-5 9 8"/></svg></span>
+          <strong>Bring your photos together</strong>
+          <small>Add folders or an Apple Photos library and every picture appears here.</small>
+          <button class="photos-empty-action" id="photosEmptyAdd" type="button">Add photo folders</button>
+        </div>
+      </div>
+
+      <div class="photos-status" id="photosStatus" role="status" aria-live="polite"></div>
+    </section>
+
+    <div class="photos-toast" id="photosToast" role="status" aria-live="polite"></div>
+  </main>
+  <script src="../utilities/scroll-fade.js"></script>
+  <script type="module" src="photos.js"></script>
+</body>
+</html>

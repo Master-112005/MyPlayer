@@ -11,3 +11,12 @@ MyCinemaPlayer links to libmpv and its FFmpeg dependencies. Their files are not 
 - mpv license information: https://github.com/mpv-player/mpv/blob/master/Copyright
 - FFmpeg license information: https://ffmpeg.org/legal.html
 - MPV Windows builds: https://mpv.io/installation/
+
+## Photo decoding libraries
+
+MyPhotos uses the following libraries for HEIC/HEIF, TIFF, RAW previews, encoding and metadata. They are distributed under their own licenses:
+
+- **sharp** (Apache-2.0): https://github.com/lovell/sharp/blob/main/LICENSE
+- **heic-decode** (ISC): https://github.com/catdad-experiments/heic-decode/blob/main/LICENSE
+- **libheif-js** (LGPL-3.0): https://github.com/catdad-experiments/libheif-js/blob/main/LICENSE
+- **exifr** (MIT): https://github.com/MikeKovarik/exifr/blob/master/LICENSE

@@ -1,22 +1,278 @@
 const { app, BrowserWindow, crashReporter, dialog, ipcMain, screen, shell } = require('electron');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const sourceRoot = path.resolve(__dirname, '..');
 const projectRoot = path.resolve(sourceRoot, '..');
 const audioExtensions = new Set(['.mp3', '.m4a', '.aac', '.wav', '.flac', '.ogg', '.opus', '.wma', '.aiff', '.aif']);
 const videoExtensions = new Set(['.3g2', '.3gp', '.3gpp', '.amv', '.asf', '.avi', '.bik', '.cam', '.cine', '.divx', '.drc', '.dsm', '.dv', '.dat', '.evo', '.f4v', '.fli', '.flc', '.flv', '.gvi', '.h264', '.h265', '.hevc', '.m1v', '.m2p', '.m2t', '.m2ts', '.m2v', '.m4v', '.mjpeg', '.mjpg', '.mkv', '.mks', '.mod', '.mov', '.mp2', '.mp4', '.mpe', '.mpeg', '.mpeg1', '.mpeg2', '.mpeg4', '.mpg', '.mpv', '.mpv2', '.mts', '.mxf', '.nsv', '.nut', '.nuv', '.ogm', '.ogv', '.ogx', '.pva', '.qt', '.rec', '.rm', '.rmvb', '.roq', '.rv', '.smk', '.str', '.tp', '.trp', '.ts', '.vob', '.webm', '.wmv', '.wtv', '.xvid', '.y4m', '.yuv']);
+const NATIVE_EXTENSIONS = new Set([
+  '.jpg', '.jpeg', '.jpe', '.jfif',
+  '.png', '.gif', '.webp', '.avif',
+  '.bmp', '.ico', '.svg'
+]);
+const HEIC_EXTENSIONS = new Set(['.heic', '.heif', '.hif', '.heics', '.heifs']);
+const RAW_EXTENSIONS = new Set([
+  '.dng', '.raw', '.rwl', '.rwz',
+  '.cr2', '.cr3', '.crw',
+  '.nef', '.nrw',
+  '.arw', '.srf', '.sr2',
+  '.orf',
+  '.rw2',
+  '.raf',
+  '.pef',
+  '.srw',
+  '.3fr', '.erf', '.mef', '.mos', '.mrw', '.x3f', '.dcr', '.kdc'
+]);
+
+const TIFF_EXTENSIONS = new Set(['.tif', '.tiff']);
+
+const IMAGE_EXTENSIONS = new Set([
+  ...NATIVE_EXTENSIONS,
+  ...HEIC_EXTENSIONS,
+  ...RAW_EXTENSIONS,
+  ...TIFF_EXTENSIONS
+]);
+
+// Bump when the decode pipeline changes so cached renditions are rebuilt.
+const DECODER_VERSION = 1;
+
+const JPEG_SOI = Buffer.from([0xff, 0xd8, 0xff]);
+const JPEG_EOI = Buffer.from([0xff, 0xd9]);
+const MIN_PREVIEW_BYTES = 8 * 1024;
+
+let sharpModule;
+let heicModule;
+let exifrModule;
+
+async function loadSharp() {
+  if (!sharpModule) sharpModule = import('sharp').then(module => module.default || module);
+  return sharpModule;
+}
+
+async function loadHeicDecode() {
+  if (!heicModule) heicModule = import('heic-decode').then(module => module.default || module);
+  return heicModule;
+}
+
+async function loadExifr() {
+  if (!exifrModule) exifrModule = import('exifr').then(module => module.default || module);
+  return exifrModule;
+}
+
+function extensionOf(filePath) {
+  return path.extname(String(filePath || '')).toLowerCase();
+}
+
+function isPhotoPath(filePath) {
+  return typeof filePath === 'string' && IMAGE_EXTENSIONS.has(extensionOf(filePath));
+}
+
+function isNativePhotoPath(filePath) {
+  return typeof filePath === 'string' && NATIVE_EXTENSIONS.has(extensionOf(filePath));
+}
+
+function formatLabel(extension) {
+  const ext = String(extension || '').replace(/^\./, '').toUpperCase();
+  if (!ext) return 'Photo';
+  if (ext === 'JPEG' || ext === 'JPG' || ext === 'JPE' || ext === 'JFIF') return 'JPEG';
+  if (ext === 'HEIC' || ext === 'HEICS') return 'HEIC';
+  if (ext === 'HEIF' || ext === 'HEIFS' || ext === 'HIF') return 'HEIF';
+  if (ext === 'TIF' || ext === 'TIFF') return 'TIFF';
+  if (ext === 'DNG') return 'DNG';
+  if (ext === 'RAW' || ext === 'RWL' || ext === 'RWZ') return 'RAW';
+  return ext;
+}
+
+async function encodeJpeg(image, maxSize, quality) {
+  return image
+    .resize({ width: maxSize, height: maxSize, fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality, mozjpeg: true, chromaSubsampling: '4:2:0' })
+    .toBuffer({ resolveWithObject: true });
+}
+
+async function renderHeic(filePath, maxSize, quality) {
+  const decode = await loadHeicDecode();
+  const sharp = await loadSharp();
+  const buffer = await fs.readFile(filePath);
+  const decoded = await decode({ buffer });
+  if (!decoded?.width || !decoded?.height || !decoded?.data) throw new Error('HEIC decoder returned no pixels');
+  // libheif applies the container's own rotation/mirror transforms, so applying
+  // the EXIF orientation as well would rotate Apple photos twice.
+  const raw = Buffer.from(decoded.data.buffer, decoded.data.byteOffset, decoded.data.byteLength);
+  const image = sharp(raw, { raw: { width: decoded.width, height: decoded.height, channels: 4 } });
+  const { data, info } = await encodeJpeg(image, maxSize, quality);
+  return { data, width: info.width, height: info.height, sourceWidth: decoded.width, sourceHeight: decoded.height };
+}
+
+async function renderWithSharp(filePath, maxSize, quality) {
+  const sharp = await loadSharp();
+  const extension = extensionOf(filePath);
+  const options = { failOn: 'none', animated: false, limitInputPixels: 268402689 };
+  if (extension === '.svg') options.density = Math.max(96, Math.min(600, Math.round(maxSize / 2)));
+  const { data, info } = await encodeJpeg(sharp(filePath, options).rotate(), maxSize, quality);
+  return { data, width: info.width, height: info.height, sourceWidth: info.width, sourceHeight: info.height };
+}
+
+function findJpegCandidates(buffer) {
+  const candidates = [];
+  let cursor = 0;
+  while (cursor < buffer.length) {
+    const start = buffer.indexOf(JPEG_SOI, cursor);
+    if (start < 0) break;
+    const end = buffer.indexOf(JPEG_EOI, start + JPEG_SOI.length);
+    if (end < 0) break;
+    const length = end + JPEG_EOI.length - start;
+    if (length >= MIN_PREVIEW_BYTES) candidates.push({ start, end: end + JPEG_EOI.length, length });
+    cursor = start + JPEG_SOI.length;
+  }
+  return candidates.sort((left, right) => right.length - left.length);
+}
+
+// RAW files (including CR3 and ProRAW DNG) embed one or more complete JPEG
+// previews. Extracting the largest valid one avoids a full RAW demosaic while
+// preserving the camera's own colour rendering.
+async function extractEmbeddedJpeg(filePath) {
+  const stat = await fs.stat(filePath);
+  if (stat.size > 512 * 1024 * 1024) throw new Error('RAW file is too large to scan');
+  const buffer = await fs.readFile(filePath);
+  const candidates = findJpegCandidates(buffer);
+  for (const candidate of candidates.slice(0, 4)) {
+    const preview = buffer.subarray(candidate.start, candidate.end);
+    try {
+      const sharp = await loadSharp();
+      const metadata = await sharp(preview, { failOn: 'none' }).metadata();
+      if (metadata?.width && metadata?.height) return preview;
+    } catch {}
+  }
+  return null;
+}
+
+async function renderRaw(filePath, maxSize, quality) {
+  const sharp = await loadSharp();
+  const preview = await extractEmbeddedJpeg(filePath);
+  if (preview) {
+    const { data, info } = await encodeJpeg(sharp(preview, { failOn: 'none' }).rotate(), maxSize, quality);
+    return { data, width: info.width, height: info.height, preview: true };
+  }
+  // Some DNG/TIFF-based files have no JPEG preview. Let libvips try the
+  // container before giving up; malformed RAW data simply fails safely.
+  const { data, info } = await encodeJpeg(sharp(filePath, { failOn: 'none', limitInputPixels: 268402689 }).rotate(), maxSize, quality);
+  return { data, width: info.width, height: info.height, preview: false };
+}
+
+async function renderPhotoJpeg(filePath, { maxSize = 2048, quality = 84 } = {}) {
+  const extension = extensionOf(filePath);
+  if (!IMAGE_EXTENSIONS.has(extension)) throw new Error(`Unsupported photo format: ${extension || 'unknown'}`);
+  if (HEIC_EXTENSIONS.has(extension)) {
+    try {
+      return await renderHeic(filePath, maxSize, quality);
+    } catch {
+      // A few HEIF files use an AVIF/JPEG brand instead of HEVC. libvips can
+      // still decode them even though the HEIC decoder correctly refuses.
+      return renderWithSharp(filePath, maxSize, quality);
+    }
+  }
+  if (RAW_EXTENSIONS.has(extension)) return renderRaw(filePath, maxSize, quality);
+  if (TIFF_EXTENSIONS.has(extension)) {
+    try {
+      return await renderWithSharp(filePath, maxSize, quality);
+    } catch {
+      return renderRaw(filePath, maxSize, quality);
+    }
+  }
+  return renderWithSharp(filePath, maxSize, quality);
+}
+
+const SKIPPED_EXIF_KEYS = /^(MakerNote|Thumbnail|PreviewImage|ImageData|ICC_Profile|PrintIM|ApplicationNotes|Padding|StripOffsets|StripByteCounts|JPEGInterchangeFormat|JPEGInterchangeFormatLength|XPTitle|XPComment|XPAuthor|XPKeywords|XPSubject)$/i;
+
+function sanitizeExifValue(value, depth = 0) {
+  if (value === null || value === undefined) return undefined;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value.toISOString();
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (typeof value === 'string') return value.length > 4000 ? `${value.slice(0, 4000)}…` : value;
+  if (typeof value === 'boolean') return value;
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return undefined;
+  if (Array.isArray(value)) {
+    if (depth > 2) return undefined;
+    const items = value.slice(0, 64).map(item => sanitizeExifValue(item, depth + 1)).filter(item => item !== undefined);
+    return items.length ? items : undefined;
+  }
+  if (typeof value === 'object') {
+    if (depth > 2) return undefined;
+    const clean = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (SKIPPED_EXIF_KEYS.test(key)) continue;
+      const next = sanitizeExifValue(item, depth + 1);
+      if (next !== undefined) clean[key] = next;
+    }
+    return Object.keys(clean).length ? clean : undefined;
+  }
+  return undefined;
+}
+
+async function readPhotoMetadata(filePath) {
+  const stat = await fs.stat(filePath);
+  let exif = {};
+  try {
+    const exifr = await loadExifr();
+    const parsed = await exifr.parse(filePath, {
+      translateValues: true,
+      reviveValues: true,
+      silentErrors: true
+    }) || {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (SKIPPED_EXIF_KEYS.test(key)) continue;
+      const clean = sanitizeExifValue(value);
+      if (clean !== undefined) exif[key] = clean;
+    }
+  } catch {}
+  let image = {};
+  try {
+    const sharp = await loadSharp();
+    const metadata = await sharp(filePath, { failOn: 'none' }).metadata();
+    image = {
+      width: metadata.width || null,
+      height: metadata.height || null,
+      format: metadata.format || '',
+      space: metadata.space || '',
+      channels: metadata.channels || null,
+      hasAlpha: metadata.hasAlpha === true,
+      density: metadata.density || null,
+      orientation: metadata.orientation || null,
+      pages: metadata.pages || 1
+    };
+  } catch {}
+  const extension = extensionOf(filePath);
+  return {
+    path: filePath,
+    filename: path.basename(filePath),
+    folder: path.dirname(filePath),
+    extension,
+    format: formatLabel(extension),
+    size: stat.size,
+    createdAt: stat.birthtime.toISOString(),
+    modifiedAt: stat.mtime.toISOString(),
+    accessedAt: stat.atime.toISOString(),
+    image,
+    exif
+  };
+}
+
+const imageExtensions = IMAGE_EXTENSIONS;
 const startupFilePath = process.argv.slice(1).find(argument => {
   const extension = path.extname(argument).toLowerCase();
-  if (!path.isAbsolute(argument) || (!audioExtensions.has(extension) && !videoExtensions.has(extension))) return false;
+  if (!path.isAbsolute(argument) || (!audioExtensions.has(extension) && !videoExtensions.has(extension) && !imageExtensions.has(extension))) return false;
   try { return fsSync.statSync(argument).isFile(); } catch { return false; }
 }) || null;
-const startupFileType = startupFilePath && (videoExtensions.has(path.extname(startupFilePath).toLowerCase()) ? 'video' : 'audio');
-const launchMode = startupFileType ? (startupFileType === 'video' ? 'cinema' : 'music') : process.argv.includes('--player=cinema') ? 'cinema' : 'music';
+const startupFileType = startupFilePath && (videoExtensions.has(path.extname(startupFilePath).toLowerCase()) ? 'video' : imageExtensions.has(path.extname(startupFilePath).toLowerCase()) ? 'image' : 'audio');
+const launchMode = startupFileType ? (startupFileType === 'video' ? 'cinema' : startupFileType === 'image' ? 'photos' : 'music') : process.argv.includes('--player=cinema') ? 'cinema' : process.argv.includes('--player=photos') ? 'photos' : 'music';
 const windowIconPath = mode => app.isPackaged
-  ? path.join(process.resourcesPath, mode === 'cinema' ? 'mycinema.ico' : 'mymusicplayer.ico')
-  : path.join(projectRoot, 'assets', mode === 'cinema' ? 'mycinema.ico' : 'mymusicplayer.ico');
+  ? path.join(process.resourcesPath, mode === 'cinema' ? 'mycinema.ico' : mode === 'photos' ? 'myphotos.ico' : 'mymusicplayer.ico')
+  : path.join(projectRoot, 'assets', mode === 'cinema' ? 'mycinema.ico' : mode === 'photos' ? 'myphotos.ico' : 'mymusicplayer.ico');
 
 function setWindowTaskbarIdentity(window, mode) {
   if (process.platform !== 'win32') return;
@@ -28,6 +284,10 @@ function setWindowTaskbarIdentity(window, mode) {
 
 if (launchMode === 'cinema') {
   const sessionDataPath = path.join(app.getPath('userData'), 'MyCinemaSession');
+  fsSync.mkdirSync(sessionDataPath, { recursive: true });
+  app.setPath('sessionData', sessionDataPath);
+} else if (launchMode === 'photos') {
+  const sessionDataPath = path.join(app.getPath('userData'), 'MyPhotosSession');
   fsSync.mkdirSync(sessionDataPath, { recursive: true });
   app.setPath('sessionData', sessionDataPath);
 }
@@ -42,6 +302,13 @@ let videoWindow;
 let videoWindowRestoreBounds;
 let videoWindowRestoreMaxSize;
 let videoWindowFullscreen = false;
+let photoWindow;
+let photoWindowReady = false;
+let pendingPhotoPayload = null;
+let activePhotoPayload = null;
+let photoWindowFullscreen = false;
+let photoWindowRestoreBounds;
+let photoWindowRestoreMaxSize;
 const readyVideoWindows = new WeakSet();
 const pendingVideos = new WeakMap();
 let videoResumeEntries;
@@ -163,13 +430,19 @@ function attachMpvWindow(window) {
 
 function createWindow(mode) {
   const cinema = mode === 'cinema';
+  const photos = mode === 'photos';
+  const dimensions = cinema
+    ? { width: 700, height: 600, minWidth: 620, minHeight: 500, maxWidth: 1100, maxHeight: 850 }
+    : photos
+      ? { width: 1000, height: 720, minWidth: 640, minHeight: 520, maxWidth: 1500, maxHeight: 1100 }
+      : { width: 350, height: 600, minWidth: 320, minHeight: 550, maxWidth: 430, maxHeight: 740 };
   mainWindowMiniMode = false;
   const windowIcon = windowIconPath(mode);
   mainWindow = new BrowserWindow({
-    width: cinema ? 700 : 350, height: 600, minWidth: cinema ? 620 : 320, minHeight: cinema ? 500 : 550,
-    maxWidth: cinema ? 1100 : 430, maxHeight: cinema ? 850 : 740, show: false, frame: false, roundedCorners: true, hasShadow: false,
+    width: dimensions.width, height: dimensions.height, minWidth: dimensions.minWidth, minHeight: dimensions.minHeight,
+    maxWidth: dimensions.maxWidth, maxHeight: dimensions.maxHeight, show: false, frame: false, roundedCorners: true, hasShadow: false,
     transparent: true, backgroundColor: '#00000000', resizable: true,
-    title: cinema ? 'MyCinema' : 'MyMusic',
+    title: cinema ? 'MyCinema' : photos ? 'MyPhotos' : 'MyMusic',
     icon: windowIcon,
     appId: `com.myplayer.${mode}`,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false }
@@ -179,7 +452,7 @@ function createWindow(mode) {
   let rendererRecoveryAttempted = false;
   window.webContents.on('render-process-gone', (_event, details) => {
     logStabilityEvent('renderer-gone', {
-      player: cinema ? 'cinema' : 'music',
+      player: photos ? 'photos' : cinema ? 'cinema' : 'music',
       reason: details.reason,
       exitCode: details.exitCode
     });
@@ -198,11 +471,16 @@ function createWindow(mode) {
     if (mainWindow === window) {
       mainWindow = null;
       mainWindowMiniMode = false;
+      if (photoWindow && !photoWindow.isDestroyed()) photoWindow.close();
     }
   });
+  window.on('enter-full-screen', () => { if (!window.isDestroyed()) window.webContents.send('window-fullscreen-changed', true); });
+  window.on('leave-full-screen', () => { if (!window.isDestroyed()) window.webContents.send('window-fullscreen-changed', false); });
   attachMpvWindow(mainWindow);
-  const homePage = path.join(sourceRoot, cinema ? 'MyCinema' : 'MyMusic', cinema ? 'cinema.html' : 'music.html');
-  mainWindow.loadFile(homePage, { query: { app: mode, ...(startupFileType === 'audio' ? { filePath: startupFilePath } : {}) } });
+  const homePage = photos
+    ? path.join(sourceRoot, 'MyPhotos', 'photos.html')
+    : path.join(sourceRoot, cinema ? 'MyCinema' : 'MyMusic', cinema ? 'cinema.html' : 'music.html');
+  mainWindow.loadFile(homePage, { query: { app: mode, ...(startupFileType === 'audio' && mode === 'music' ? { filePath: startupFilePath } : {}), ...(startupFileType === 'image' && mode === 'photos' ? { filePath: startupFilePath } : {}) } });
   mainWindow.once('ready-to-show', () => { positionMainWindow('normal'); mainWindow.show(); });
 }
 
@@ -277,6 +555,85 @@ function createVideoWindow(filePath, title) {
     videoWindowFullscreen = false;
   });
   window.loadFile(path.join(sourceRoot, 'MyCinema', 'CinemaPlayer', 'CinemaPlayer.html'), { query: video });
+  return true;
+}
+
+function normalizePhotoPayload(payload) {
+  if (!payload || typeof payload !== 'object' || !Array.isArray(payload.paths)) return null;
+  const unique = new Map();
+  for (const filePath of payload.paths) {
+    if (!validPhotoPath(filePath)) continue;
+    unique.set(path.resolve(filePath).toLocaleLowerCase(), path.resolve(filePath));
+  }
+  const paths = [...unique.values()].slice(0, 20000);
+  if (!paths.length) return null;
+  let index = Math.round(Number(payload.index));
+  if (!Number.isFinite(index)) index = 0;
+  index = Math.max(0, Math.min(paths.length - 1, index));
+  const interval = Math.max(1000, Math.min(60000, Math.round(Number(payload.interval)) || 5000));
+  return { paths, index, slideshow: payload.slideshow === true, interval };
+}
+
+function createPhotoWindow(payload) {
+  const data = normalizePhotoPayload(payload);
+  if (!data) return false;
+  activePhotoPayload = data;
+  if (photoWindow && !photoWindow.isDestroyed()) {
+    if (photoWindowReady) photoWindow.webContents.send('photo-open', data);
+    else pendingPhotoPayload = data;
+    if (photoWindow.isMinimized()) photoWindow.restore();
+    photoWindow.show();
+    photoWindow.focus();
+    return true;
+  }
+
+  const display = mainWindow && !mainWindow.isDestroyed()
+    ? screen.getDisplayMatching(mainWindow.getBounds())
+    : screen.getPrimaryDisplay();
+  const area = display.workArea;
+  const width = Math.max(560, Math.min(1180, area.width - 48));
+  const height = Math.max(420, Math.min(800, area.height - 80));
+  photoWindowReady = false;
+  pendingPhotoPayload = data;
+  photoWindowFullscreen = false;
+  const window = new BrowserWindow({
+    width, height, minWidth: 520, minHeight: 380,
+    maxWidth: area.width, maxHeight: area.height,
+    x: area.x + Math.round((area.width - width) / 2), y: area.y + Math.round((area.height - height) / 2),
+    frame: false, show: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, resizable: true,
+    title: 'MyPhotos', icon: windowIconPath('photos'), appId: 'com.myplayer.photos',
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false }
+  });
+  photoWindow = window;
+  setWindowTaskbarIdentity(window, 'photos');
+  window.webContents.on('render-process-gone', (_event, details) => {
+    logStabilityEvent('renderer-gone', {
+      player: 'photos-viewer',
+      reason: details.reason,
+      exitCode: details.exitCode
+    });
+  });
+  window.webContents.once('did-finish-load', () => {
+    if (window.isDestroyed()) return;
+    photoWindowReady = true;
+    if (pendingPhotoPayload) {
+      window.webContents.send('photo-open', pendingPhotoPayload);
+      pendingPhotoPayload = null;
+    }
+  });
+  window.once('ready-to-show', () => window.show());
+  window.on('enter-full-screen', () => { if (!window.isDestroyed()) window.webContents.send('photo-fullscreen-changed', photoWindowFullscreen); });
+  window.on('leave-full-screen', () => { if (!window.isDestroyed()) window.webContents.send('photo-fullscreen-changed', photoWindowFullscreen); });
+  window.once('closed', () => {
+    if (photoWindow === window) {
+      photoWindow = null;
+      photoWindowReady = false;
+      pendingPhotoPayload = null;
+      activePhotoPayload = null;
+      photoWindowFullscreen = false;
+    }
+  });
+  window.loadFile(path.join(sourceRoot, 'MyPhotos', 'PhotoViewer', 'PhotoViewer.html'), { query: { app: 'photos' } });
   return true;
 }
 
@@ -372,6 +729,319 @@ async function scanVideoFolder(folder) {
   }
   return videos.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' }));
 }
+
+function getPhotoCacheDir() {
+  return path.join(app.getPath('userData'), 'photo-cache');
+}
+
+const skippedPhotoFolders = new Set(['node_modules', '$recycle.bin', 'system volume information']);
+const photoRenditionJobs = new Map();
+let activePhotoRenders = 0;
+const photoRenderWaiters = [];
+
+function withPhotoRenderSlot(task) {
+  if (activePhotoRenders >= 2) {
+    return new Promise(resolve => {
+      photoRenderWaiters.push(async () => {
+        try { resolve(await task()); } catch (error) { resolve(Promise.reject(error)); }
+      });
+    });
+  }
+  activePhotoRenders++;
+  return Promise.resolve().then(task).finally(() => {
+    activePhotoRenders--;
+    const next = photoRenderWaiters.shift();
+    if (next) void next();
+  });
+}
+
+async function prunePhotoCache() {
+  const directory = getPhotoCacheDir();
+  try {
+    const entries = await fs.readdir(directory, { withFileTypes: true });
+    const cutoff = Date.now() - 45 * 24 * 60 * 60 * 1000;
+    const files = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.jpg')) continue;
+      try {
+        const stat = await fs.stat(path.join(directory, entry.name));
+        files.push({ name: entry.name, atime: stat.atimeMs, size: stat.size });
+      } catch {}
+    }
+    const sorted = files.sort((left, right) => left.atime - right.atime);
+    let remaining = sorted.length;
+    for (const file of sorted) {
+      const expired = file.atime < cutoff;
+      const overLimit = remaining > 1200;
+      if (!expired && !overLimit) break;
+      try { await fs.rm(path.join(directory, file.name), { force: true }); remaining--; } catch {}
+    }
+  } catch {}
+}
+
+async function getPhotoRendition(filePath, maxSize) {
+  const stat = await fs.stat(filePath);
+  if (!stat.isFile()) throw new Error('Photo is not a file');
+  const key = crypto.createHash('sha1')
+    .update(`${filePath.toLocaleLowerCase()}|${Math.round(stat.mtimeMs)}|${stat.size}|${maxSize}|${DECODER_VERSION}`)
+    .digest('hex');
+  const directory = getPhotoCacheDir();
+  const target = path.join(directory, `${key}.jpg`);
+  try {
+    const existing = await fs.stat(target);
+    if (existing.size > 0) return target;
+  } catch {}
+  if (photoRenditionJobs.has(target)) return photoRenditionJobs.get(target);
+  const job = withPhotoRenderSlot(async () => {
+    try {
+      const existing = await fs.stat(target);
+      if (existing.size > 0) return target;
+    } catch {}
+    const { data } = await renderPhotoJpeg(filePath, { maxSize, quality: 84 });
+    await fs.mkdir(directory, { recursive: true });
+    const temporary = `${target}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(temporary, data);
+    try {
+      await fs.rename(temporary, target);
+    } catch (error) {
+      await fs.rm(temporary, { force: true });
+      try { await fs.access(target); } catch { throw error; }
+    }
+    return target;
+  }).finally(() => photoRenditionJobs.delete(target));
+  photoRenditionJobs.set(target, job);
+  return job;
+}
+
+async function scanPhotoFolder(folder) {
+  const root = path.resolve(folder);
+  const library = /\.photoslibrary$/i.test(root);
+  const roots = [root];
+  if (library) {
+    try {
+      const original = path.join(root, 'originals');
+      if ((await fs.stat(original)).isDirectory()) roots[0] = original;
+    } catch {}
+  }
+  const found = [];
+  const pending = [...roots];
+  while (pending.length) {
+    const current = pending.pop();
+    let entries;
+    try { entries = await fs.readdir(current, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (!entry.name.startsWith('.') && !skippedPhotoFolders.has(entry.name.toLowerCase())) pending.push(path.join(current, entry.name));
+      } else if (entry.isFile() && isPhotoPath(entry.name)) {
+        const fullPath = path.join(current, entry.name);
+        found.push({ fullPath, current, entry });
+      }
+    }
+  }
+  const photos = await Promise.all(found.map(async ({ fullPath, current, entry }) => {
+    try {
+      const stat = await fs.stat(fullPath);
+      if (!stat.isFile()) return null;
+      const extension = path.extname(entry.name).toLowerCase();
+      return {
+        path: fullPath,
+        folder: library ? root : current,
+        filename: entry.name,
+        title: path.basename(entry.name, extension),
+        extension,
+        format: formatLabel(extension),
+        size: stat.size,
+        modifiedAt: stat.mtimeMs
+      };
+    } catch { return null; }
+  }));
+  const unique = new Map();
+  for (const photo of photos) if (photo) unique.set(photo.path.toLocaleLowerCase(), photo);
+  return [...unique.values()].sort((left, right) => {
+    const folderOrder = left.folder.localeCompare(right.folder, undefined, { numeric: true, sensitivity: 'base' });
+    if (folderOrder) return folderOrder;
+    if (library) return left.modifiedAt - right.modifiedAt || left.filename.localeCompare(right.filename, undefined, { numeric: true, sensitivity: 'base' });
+    return left.filename.localeCompare(right.filename, undefined, { numeric: true, sensitivity: 'base' });
+  });
+}
+
+function validPhotoPath(filePath) {
+  return typeof filePath === 'string' && path.isAbsolute(filePath) && isPhotoPath(filePath);
+}
+
+const photoFolderWatchers = new Map();
+let photoFolderWatchTimer;
+
+function watchPhotoFolders(folders) {
+  const resolved = new Set(
+    (Array.isArray(folders) ? folders : [])
+      .filter(folder => typeof folder === 'string' && path.isAbsolute(folder))
+      .map(folder => path.resolve(folder))
+  );
+  for (const [folder, watcher] of photoFolderWatchers) {
+    if (resolved.has(folder)) continue;
+    try { watcher.close(); } catch {}
+    photoFolderWatchers.delete(folder);
+  }
+  for (const folder of resolved) {
+    if (photoFolderWatchers.has(folder)) continue;
+    try {
+      const watcher = fsSync.watch(folder, { recursive: true }, () => {
+        clearTimeout(photoFolderWatchTimer);
+        photoFolderWatchTimer = setTimeout(() => {
+          if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('photos-changed');
+        }, 500);
+      });
+      watcher.on('error', () => {
+        try { watcher.close(); } catch {}
+        if (photoFolderWatchers.get(folder) === watcher) photoFolderWatchers.delete(folder);
+      });
+      photoFolderWatchers.set(folder, watcher);
+    } catch (error) {
+      console.warn('Could not watch MyPhotos folder:', error.message);
+    }
+  }
+}
+
+function closePhotoFolderWatchers() {
+  clearTimeout(photoFolderWatchTimer);
+  for (const watcher of photoFolderWatchers.values()) {
+    try { watcher.close(); } catch {}
+  }
+  photoFolderWatchers.clear();
+}
+
+ipcMain.handle('choose-photo-folder', async event => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return null;
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choose your photo folders',
+    buttonLabel: 'Add folders',
+    properties: ['openDirectory', 'multiSelections']
+  });
+  if (result.canceled || !result.filePaths.length) return null;
+  return { folders: result.filePaths };
+});
+ipcMain.handle('scan-photo-folder', async (event, folder) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents || typeof folder !== 'string' || !path.isAbsolute(folder)) return [];
+  try { if (!(await fs.stat(folder)).isDirectory()) return []; } catch { return []; }
+  return scanPhotoFolder(folder);
+});
+ipcMain.handle('watch-photo-folders', (event, folders) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+  watchPhotoFolders(folders);
+  return true;
+});
+ipcMain.handle('photo-rendition', async (event, filePath, maxSize) => {
+  if (event.sender !== mainWindow?.webContents && event.sender !== photoWindow?.webContents) return null;
+  if (!validPhotoPath(filePath)) return null;
+  const size = Number.isFinite(maxSize) ? Math.max(128, Math.min(4096, Math.round(maxSize))) : 2048;
+  try {
+    const target = await getPhotoRendition(filePath, size);
+    return { url: pathToFileURL(target).href, size };
+  } catch (error) {
+    console.warn('Could not render photo:', error.message);
+    return null;
+  }
+});
+ipcMain.handle('photo-metadata', async (event, filePath) => {
+  if (event.sender !== mainWindow?.webContents && event.sender !== photoWindow?.webContents) return null;
+  if (!validPhotoPath(filePath)) return null;
+  try { return await readPhotoMetadata(filePath); } catch { return null; }
+});
+ipcMain.handle('photo-reveal', (event, filePath) => {
+  if (event.sender !== mainWindow?.webContents && event.sender !== photoWindow?.webContents) return false;
+  if (!validPhotoPath(filePath)) return false;
+  try { shell.showItemInFolder(filePath); return true; } catch { return false; }
+});
+ipcMain.handle('open-photo-window', (event, payload) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+  return createPhotoWindow(payload);
+});
+ipcMain.handle('photo-window-payload', event => {
+  if (!photoWindow || photoWindow.isDestroyed() || event.sender !== photoWindow.webContents) return null;
+  return activePhotoPayload;
+});
+ipcMain.handle('photo-data', async (event, filePath, maxSize) => {
+  if (!photoWindow || photoWindow.isDestroyed() || event.sender !== photoWindow.webContents) return null;
+  if (!validPhotoPath(filePath)) return null;
+  const size = Number.isFinite(maxSize) ? Math.max(512, Math.min(4096, Math.round(maxSize))) : 4096;
+  try {
+    const target = await getPhotoRendition(filePath, size);
+    return await fs.readFile(target);
+  } catch (error) {
+    console.warn('Could not read photo for editing:', error.message);
+    return null;
+  }
+});
+ipcMain.handle('set-photo-aspect', (event, width, height) => {
+  if (!photoWindow || photoWindow.isDestroyed() || event.sender !== photoWindow.webContents) return false;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width > 30000 || height > 30000) return false;
+  if (photoWindowFullscreen) return true;
+  const aspect = width / height;
+  if (aspect < 0.2 || aspect > 5) return false;
+  const area = screen.getDisplayMatching(photoWindow.getBounds()).workArea;
+  const maxWidth = Math.max(420, Math.min(area.width - 48, 1400));
+  const maxHeight = Math.max(320, Math.min(area.height - 80, 1000));
+  let newWidth = maxWidth;
+  let newHeight = newWidth / aspect;
+  if (newHeight > maxHeight) { newHeight = maxHeight; newWidth = newHeight * aspect; }
+  photoWindow.setSize(Math.round(newWidth), Math.round(newHeight));
+  photoWindow.setPosition(area.x + Math.round((area.width - newWidth) / 2), area.y + Math.round((area.height - newHeight) / 2));
+  return true;
+});
+ipcMain.handle('set-photo-fullscreen', (event, fullscreen) => {
+  if (!photoWindow || photoWindow.isDestroyed() || event.sender !== photoWindow.webContents || typeof fullscreen !== 'boolean') return false;
+  const window = photoWindow;
+  if (process.platform === 'win32') {
+    if (fullscreen) {
+      if (!photoWindowFullscreen) {
+        photoWindowRestoreBounds = window.getBounds();
+        photoWindowRestoreMaxSize = window.getMaximumSize();
+      }
+      window.setMaximumSize(10000, 10000);
+      window.setBounds(screen.getDisplayMatching(window.getBounds()).bounds);
+      window.setAlwaysOnTop(true, 'screen-saver');
+      window.moveTop();
+    } else {
+      window.setAlwaysOnTop(false);
+      if (photoWindowRestoreBounds) window.setBounds(photoWindowRestoreBounds);
+      if (photoWindowRestoreMaxSize) window.setMaximumSize(photoWindowRestoreMaxSize[0], photoWindowRestoreMaxSize[1]);
+      photoWindowRestoreBounds = null;
+      photoWindowRestoreMaxSize = null;
+    }
+  } else {
+    window.setFullScreen(fullscreen);
+  }
+  photoWindowFullscreen = fullscreen;
+  if (!window.isDestroyed()) window.webContents.send('photo-fullscreen-changed', photoWindowFullscreen);
+  return photoWindowFullscreen;
+});
+ipcMain.handle('save-photo-edit', async (event, filePath, data, format) => {
+  if (!photoWindow || event.sender !== photoWindow.webContents || !validPhotoPath(filePath)) return null;
+  if (format !== 'jpeg' && format !== 'png') return null;
+  let buffer = null;
+  if (Buffer.isBuffer(data)) buffer = data;
+  else if (data instanceof ArrayBuffer) buffer = Buffer.from(data);
+  else if (ArrayBuffer.isView(data)) buffer = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  if (!buffer || buffer.length < 128 || buffer.length > 120 * 1024 * 1024) return null;
+  const jpegValid = format === 'jpeg' && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  const pngValid = format === 'png' && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  if (!jpegValid && !pngValid) return null;
+  const directory = path.dirname(filePath);
+  const base = path.basename(filePath, path.extname(filePath));
+  const extension = format === 'png' ? 'png' : 'jpg';
+  try {
+    for (let attempt = 1; attempt < 1000; attempt++) {
+      const candidate = path.join(directory, `${base}-edited${attempt === 1 ? '' : `-${attempt}`}.${extension}`);
+      try { await fs.access(candidate); continue; } catch {}
+      await fs.writeFile(candidate, buffer);
+      return candidate;
+    }
+  } catch (error) {
+    console.warn('Could not save edited photo:', error.message);
+  }
+  return null;
+});
 ipcMain.handle('choose-video-folder', async () => {
   const result = await dialog.showOpenDialog(mainWindow, { title: 'Choose your video folder', properties: ['openDirectory'] });
   if (result.canceled || !result.filePaths[0]) return null;
@@ -380,13 +1050,13 @@ ipcMain.handle('choose-video-folder', async () => {
 });
 ipcMain.handle('scan-video-folder', async (_event, folder) => typeof folder === 'string' ? scanVideoFolder(folder) : []);
 ipcMain.handle('open-default-apps', async (event, kind) => {
-  if (!mainWindow || event.sender !== mainWindow.webContents || (kind !== 'audio' && kind !== 'video') || (kind === 'video') !== (launchMode === 'cinema')) return false;
+  if (!mainWindow || event.sender !== mainWindow.webContents || !['audio', 'video', 'image'].includes(kind)) return false;
+  const expectedMode = kind === 'video' ? 'cinema' : kind === 'image' ? 'photos' : 'music';
+  if (launchMode !== expectedMode) return false;
   if (!app.isPackaged || process.platform !== 'win32') return false;
-  const settingsUrl = kind === 'audio'
-    ? `ms-settings:defaultapps?registeredAppUser=MyMusic`
-    : 'ms-settings:defaultapps?registeredAppUser=MyCinema';
+  const registeredAppUser = kind === 'audio' ? 'MyMusic' : kind === 'video' ? 'MyCinema' : 'MyPhotos';
   try {
-    await shell.openExternal(settingsUrl);
+    await shell.openExternal(`ms-settings:defaultapps?registeredAppUser=${registeredAppUser}`);
     return true;
   } catch { return false; }
 });
@@ -481,10 +1151,16 @@ ipcMain.handle('set-video-fullscreen', (event, fullscreen) => {
   if (!videoWindow.isDestroyed()) videoWindow.webContents.send('video-fullscreen-changed', videoWindowFullscreen);
   return videoWindowFullscreen;
 });
-ipcMain.handle('set-app-mode', (_event, mode) => {
-  const presets = {
+ipcMain.handle('set-window-fullscreen', (event, fullscreen) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || typeof fullscreen !== 'boolean') return false;
+  mainWindow.setFullScreen(fullscreen);
+  return fullscreen;
+});
+ipcMain.handle('get-window-fullscreen', event => Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && mainWindow.isFullScreen()));
+ipcMain.handle('set-app-mode', (_event, mode) => {  const presets = {
     music: { width: 350, height: 600, minWidth: 320, minHeight: 550, maxWidth: 430, maxHeight: 740, title: 'MyMusic' },
-    cinema: { width: 700, height: 600, minWidth: 620, minHeight: 500, maxWidth: 1100, maxHeight: 850, title: 'MyCinema' }
+    cinema: { width: 700, height: 600, minWidth: 620, minHeight: 500, maxWidth: 1100, maxHeight: 850, title: 'MyCinema' },
+    photos: { width: 1000, height: 720, minWidth: 640, minHeight: 520, maxWidth: 1500, maxHeight: 1100, title: 'MyPhotos' }
   };
   const preset = presets[mode];
   if (!mainWindow || !preset) return false;
@@ -570,18 +1246,22 @@ ipcMain.handle('set-mini-mode', (event, mini) => {
 ipcMain.on('window-close', event => {
   const window = BrowserWindow.fromWebContents(event.sender);
   if (window === videoWindow) videoWindow = null;
+  if (window === photoWindow) photoWindow = null;
   window?.close();
 });
 ipcMain.on('window-minimize', event => BrowserWindow.fromWebContents(event.sender)?.minimize());
 app.whenReady().then(async () => {
   logStabilityEvent('startup', { crashDumpDirectory: app.getPath('crashDumps') });
+  void prunePhotoCache();
   try { const { createMpvMain } = await import('electron-mpv-video/main'); mpvMain = createMpvMain(); } catch (error) { console.error('MPV initialization failed:', error); }
   if (startupFileType === 'video') createVideoWindow(startupFilePath, path.basename(startupFilePath));
+  else if (startupFileType === 'image') createPhotoWindow({ paths: [startupFilePath], index: 0 });
   else createWindow(launchMode);
 });
 app.on('before-quit', () => {
   musicFolderWatcher?.close();
   clearTimeout(musicFolderWatchTimer);
+  closePhotoFolderWatchers();
   void mpvMain?.dispose().catch(error => console.error('MPV shutdown failed:', error));
 });
 app.on('window-all-closed', () => app.quit());

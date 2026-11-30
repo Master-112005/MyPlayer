@@ -14,6 +14,41 @@ contextBridge.exposeInMainWorld('player', {
   getTrackSearchInfo: (filePath, includeLyrics = true) => ipcRenderer.invoke('track-search-info', filePath, includeLyrics),
   chooseVideoFolder: () => ipcRenderer.invoke('choose-video-folder'),
   scanVideoFolder: folder => ipcRenderer.invoke('scan-video-folder', folder),
+  choosePhotoFolder: () => ipcRenderer.invoke('choose-photo-folder'),
+  scanPhotoFolder: folder => ipcRenderer.invoke('scan-photo-folder', folder),
+  watchPhotoFolders: folders => ipcRenderer.invoke('watch-photo-folders', folders),
+  getPhotoRendition: (filePath, maxSize) => ipcRenderer.invoke('photo-rendition', filePath, maxSize),
+  getPhotoMetadata: filePath => ipcRenderer.invoke('photo-metadata', filePath),
+  revealPhoto: filePath => ipcRenderer.invoke('photo-reveal', filePath),
+  photoFileUrl: filePath => typeof filePath === 'string' ? pathToFileURL(filePath).href : '',
+  openPhotoWindow: payload => ipcRenderer.invoke('open-photo-window', payload),
+  getPhotoPayload: () => ipcRenderer.invoke('photo-window-payload'),
+  getPhotoData: (filePath, maxSize) => ipcRenderer.invoke('photo-data', filePath, maxSize),
+  savePhotoEdit: (filePath, data, format) => ipcRenderer.invoke('save-photo-edit', filePath, data, format),
+  setPhotoAspect: (width, height) => ipcRenderer.invoke('set-photo-aspect', width, height),
+  setPhotoFullscreen: fullscreen => ipcRenderer.invoke('set-photo-fullscreen', fullscreen),
+  onPhotoFullscreenChanged: callback => {
+    const listener = (_event, fullscreen) => callback(fullscreen);
+    ipcRenderer.on('photo-fullscreen-changed', listener);
+    return () => ipcRenderer.removeListener('photo-fullscreen-changed', listener);
+  },
+  onPhotoOpen: callback => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('photo-open', listener);
+    return () => ipcRenderer.removeListener('photo-open', listener);
+  },
+  onPhotosChanged: callback => {
+    const listener = () => callback();
+    ipcRenderer.on('photos-changed', listener);
+    return () => ipcRenderer.removeListener('photos-changed', listener);
+  },
+  setWindowFullscreen: fullscreen => ipcRenderer.invoke('set-window-fullscreen', fullscreen),
+  getWindowFullscreen: () => ipcRenderer.invoke('get-window-fullscreen'),
+  onWindowFullscreenChanged: callback => {
+    const listener = (_event, fullscreen) => callback(fullscreen);
+    ipcRenderer.on('window-fullscreen-changed', listener);
+    return () => ipcRenderer.removeListener('window-fullscreen-changed', listener);
+  },
   videoFileUrl: filePath => typeof filePath === 'string' ? pathToFileURL(filePath).href : '',
   openVideoWindow: (filePath, title) => ipcRenderer.invoke('open-video-window', filePath, title),
   getVideoResume: filePath => ipcRenderer.invoke('video-resume-get', filePath),
