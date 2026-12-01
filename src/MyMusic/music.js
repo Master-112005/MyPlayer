@@ -82,7 +82,7 @@ let trackToPromote = false;
 let selectedPlaylistIds = new Set();
 let playlists = [];
 try { const saved = JSON.parse(localStorage.getItem('playlists') || '[]'); if (Array.isArray(saved)) playlists = saved.filter(item => item && typeof item.id === 'string' && typeof item.name === 'string' && Array.isArray(item.tracks)).map(item => ({ ...item, tracks: item.tracks.filter(path => typeof path === 'string') })); } catch {}
-const recommender = window.RecomendationAlgorithm.create({
+const recommender = window.Recommendation.create({
   getTracks: () => tracks,
   getFavorites: () => favorites,
   getPlaylists: () => playlists

@@ -24,5 +24,5 @@ The bundled MPV/FFmpeg build has separate third-party licensing terms; see [THIR
 
 - `src/MyMusic/` contains `music.html` and `music.js` for the MyMusic home page and library/player logic.
 - `src/MyCinema/` contains `cinema.html` and the MyCinema library; `src/MyCinema/CinemaPlayer/` contains the separate `CinemaPlayer.html`, `.js`, and `.css` window and controls.
-- `src/MyPhotos/` contains `photos.html` and `photos.js` for the photo gallery, folder selection, search and thumbnails; `src/MyPhotos/PhotoViewer/` contains the separate `PhotoViewer.html`, `.js`, and `.css` window with image information, editing, zoom and slideshow.
+- `src/MyPhotos/` contains `photos.html` and `photos.js` for the photo gallery, folder selection, search and thumbnails; `src/MyPhotos/PhotoViewer/` contains the separate `PhotoViewer.html`, `.js`, and `.css` window with image information, zoom and slideshow, plus `photoedit.js` with the Lightroom-style adjustment engine and save pipeline.
 - `src/utilities/` contains the shared Electron main process (including the photo decoder/cache), preload, shared home styling, startup mode selection, and scroll-fade behavior.

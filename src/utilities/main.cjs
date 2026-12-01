@@ -89,7 +89,8 @@ function formatLabel(extension) {
 async function encodeJpeg(image, maxSize, quality) {
   return image
     .resize({ width: maxSize, height: maxSize, fit: 'inside', withoutEnlargement: true })
-    .jpeg({ quality, mozjpeg: true, chromaSubsampling: '4:2:0' })
+    // mozjpeg buys a few percent at a large CPU cost; thumbnails do not need it.
+    .jpeg({ quality, mozjpeg: maxSize >= 1024, chromaSubsampling: '4:2:0' })
     .toBuffer({ resolveWithObject: true });
 }
 
@@ -188,6 +189,18 @@ async function renderPhotoJpeg(filePath, { maxSize = 2048, quality = 84 } = {}) 
 
 const SKIPPED_EXIF_KEYS = /^(MakerNote|Thumbnail|PreviewImage|ImageData|ICC_Profile|PrintIM|ApplicationNotes|Padding|StripOffsets|StripByteCounts|JPEGInterchangeFormat|JPEGInterchangeFormatLength|XPTitle|XPComment|XPAuthor|XPKeywords|XPSubject)$/i;
 
+const photoMetadataCache = new Map();
+const PHOTO_METADATA_CACHE_LIMIT = 160;
+
+function cachePhotoMetadata(key, value) {
+  photoMetadataCache.delete(key);
+  photoMetadataCache.set(key, value);
+  while (photoMetadataCache.size > PHOTO_METADATA_CACHE_LIMIT) {
+    photoMetadataCache.delete(photoMetadataCache.keys().next().value);
+  }
+  return value;
+}
+
 function sanitizeExifValue(value, depth = 0) {
   if (value === null || value === undefined) return undefined;
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value.toISOString();
@@ -216,6 +229,13 @@ function sanitizeExifValue(value, depth = 0) {
 
 async function readPhotoMetadata(filePath) {
   const stat = await fs.stat(filePath);
+  const cacheKey = `${filePath}|${stat.mtimeMs}|${stat.size}`;
+  const cached = photoMetadataCache.get(cacheKey);
+  if (cached) {
+    photoMetadataCache.delete(cacheKey);
+    photoMetadataCache.set(cacheKey, cached);
+    return cached;
+  }
   let exif = {};
   try {
     const exifr = await loadExifr();
@@ -247,7 +267,7 @@ async function readPhotoMetadata(filePath) {
     };
   } catch {}
   const extension = extensionOf(filePath);
-  return {
+  return cachePhotoMetadata(cacheKey, {
     path: filePath,
     filename: path.basename(filePath),
     folder: path.dirname(filePath),
@@ -259,7 +279,7 @@ async function readPhotoMetadata(filePath) {
     accessedAt: stat.atime.toISOString(),
     image,
     exif
-  };
+  });
 }
 
 const imageExtensions = IMAGE_EXTENSIONS;
@@ -591,8 +611,8 @@ function createPhotoWindow(payload) {
     ? screen.getDisplayMatching(mainWindow.getBounds())
     : screen.getPrimaryDisplay();
   const area = display.workArea;
-  const width = Math.max(560, Math.min(1180, area.width - 48));
-  const height = Math.max(420, Math.min(800, area.height - 80));
+  const width = Math.max(560, Math.min(1000, area.width - 48));
+  const height = Math.max(420, Math.min(720, area.height - 80));
   photoWindowReady = false;
   pendingPhotoPayload = data;
   photoWindowFullscreen = false;
@@ -600,7 +620,7 @@ function createPhotoWindow(payload) {
     width, height, minWidth: 520, minHeight: 380,
     maxWidth: area.width, maxHeight: area.height,
     x: area.x + Math.round((area.width - width) / 2), y: area.y + Math.round((area.height - height) / 2),
-    frame: false, show: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, resizable: true,
+    frame: false, show: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, resizable: false,
     title: 'MyPhotos', icon: windowIconPath('photos'), appId: 'com.myplayer.photos',
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: false }
   });
@@ -741,17 +761,20 @@ const photoRenderWaiters = [];
 
 function withPhotoRenderSlot(task) {
   if (activePhotoRenders >= 2) {
-    return new Promise(resolve => {
-      photoRenderWaiters.push(async () => {
-        try { resolve(await task()); } catch (error) { resolve(Promise.reject(error)); }
-      });
-    });
+    // Wait for a slot, then run with the slot that was handed over.
+    return new Promise(resolve => photoRenderWaiters.push(resolve)).then(() => runPhotoRender(task));
   }
   activePhotoRenders++;
+  return runPhotoRender(task);
+}
+
+function runPhotoRender(task) {
   return Promise.resolve().then(task).finally(() => {
-    activePhotoRenders--;
+    // Hand the slot directly to the next waiter instead of releasing it,
+    // otherwise new callers could race in and exceed the limit.
     const next = photoRenderWaiters.shift();
-    if (next) void next();
+    if (next) next();
+    else activePhotoRenders--;
   });
 }
 
@@ -779,7 +802,7 @@ async function prunePhotoCache() {
   } catch {}
 }
 
-async function getPhotoRendition(filePath, maxSize) {
+async function getPhotoRendition(filePath, maxSize, { allowRender = true } = {}) {
   const stat = await fs.stat(filePath);
   if (!stat.isFile()) throw new Error('Photo is not a file');
   const key = crypto.createHash('sha1')
@@ -791,13 +814,17 @@ async function getPhotoRendition(filePath, maxSize) {
     const existing = await fs.stat(target);
     if (existing.size > 0) return target;
   } catch {}
+  // While the gallery is scrolling, only serve renditions that already exist.
+  // Decoding a fresh image competes with the compositor and shows up as
+  // dropped frames; the renderer asks again once the scroll settles.
+  if (!allowRender) return null;
   if (photoRenditionJobs.has(target)) return photoRenditionJobs.get(target);
   const job = withPhotoRenderSlot(async () => {
     try {
       const existing = await fs.stat(target);
       if (existing.size > 0) return target;
     } catch {}
-    const { data } = await renderPhotoJpeg(filePath, { maxSize, quality: 84 });
+    const { data } = await renderPhotoJpeg(filePath, { maxSize, quality: maxSize <= 640 ? 80 : 84 });
     await fs.mkdir(directory, { recursive: true });
     const temporary = `${target}.${process.pid}.${Date.now()}.tmp`;
     await fs.writeFile(temporary, data);
@@ -811,6 +838,19 @@ async function getPhotoRendition(filePath, maxSize) {
   }).finally(() => photoRenditionJobs.delete(target));
   photoRenditionJobs.set(target, job);
   return job;
+}
+
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await mapper(items[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
 }
 
 async function scanPhotoFolder(folder) {
@@ -838,7 +878,7 @@ async function scanPhotoFolder(folder) {
       }
     }
   }
-  const photos = await Promise.all(found.map(async ({ fullPath, current, entry }) => {
+  const photos = await mapWithConcurrency(found, 32, async ({ fullPath, current, entry }) => {
     try {
       const stat = await fs.stat(fullPath);
       if (!stat.isFile()) return null;
@@ -854,7 +894,7 @@ async function scanPhotoFolder(folder) {
         modifiedAt: stat.mtimeMs
       };
     } catch { return null; }
-  }));
+  });
   const unique = new Map();
   for (const photo of photos) if (photo) unique.set(photo.path.toLocaleLowerCase(), photo);
   return [...unique.values()].sort((left, right) => {
@@ -931,12 +971,13 @@ ipcMain.handle('watch-photo-folders', (event, folders) => {
   watchPhotoFolders(folders);
   return true;
 });
-ipcMain.handle('photo-rendition', async (event, filePath, maxSize) => {
+ipcMain.handle('photo-rendition', async (event, filePath, maxSize, options) => {
   if (event.sender !== mainWindow?.webContents && event.sender !== photoWindow?.webContents) return null;
   if (!validPhotoPath(filePath)) return null;
   const size = Number.isFinite(maxSize) ? Math.max(128, Math.min(4096, Math.round(maxSize))) : 2048;
   try {
-    const target = await getPhotoRendition(filePath, size);
+    const target = await getPhotoRendition(filePath, size, { allowRender: options?.allowRender !== false });
+    if (!target) return null;
     return { url: pathToFileURL(target).href, size };
   } catch (error) {
     console.warn('Could not render photo:', error.message);
@@ -947,6 +988,14 @@ ipcMain.handle('photo-metadata', async (event, filePath) => {
   if (event.sender !== mainWindow?.webContents && event.sender !== photoWindow?.webContents) return null;
   if (!validPhotoPath(filePath)) return null;
   try { return await readPhotoMetadata(filePath); } catch { return null; }
+});
+ipcMain.handle('photo-basic', async (event, filePath) => {
+  if (event.sender !== mainWindow?.webContents && event.sender !== photoWindow?.webContents) return null;
+  if (!validPhotoPath(filePath)) return null;
+  try {
+    const stat = await fs.stat(filePath);
+    return { size: stat.size, modifiedAt: stat.mtimeMs };
+  } catch { return null; }
 });
 ipcMain.handle('photo-reveal', (event, filePath) => {
   if (event.sender !== mainWindow?.webContents && event.sender !== photoWindow?.webContents) return false;
@@ -972,22 +1021,6 @@ ipcMain.handle('photo-data', async (event, filePath, maxSize) => {
     console.warn('Could not read photo for editing:', error.message);
     return null;
   }
-});
-ipcMain.handle('set-photo-aspect', (event, width, height) => {
-  if (!photoWindow || photoWindow.isDestroyed() || event.sender !== photoWindow.webContents) return false;
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width > 30000 || height > 30000) return false;
-  if (photoWindowFullscreen) return true;
-  const aspect = width / height;
-  if (aspect < 0.2 || aspect > 5) return false;
-  const area = screen.getDisplayMatching(photoWindow.getBounds()).workArea;
-  const maxWidth = Math.max(420, Math.min(area.width - 48, 1400));
-  const maxHeight = Math.max(320, Math.min(area.height - 80, 1000));
-  let newWidth = maxWidth;
-  let newHeight = newWidth / aspect;
-  if (newHeight > maxHeight) { newHeight = maxHeight; newWidth = newHeight * aspect; }
-  photoWindow.setSize(Math.round(newWidth), Math.round(newHeight));
-  photoWindow.setPosition(area.x + Math.round((area.width - newWidth) / 2), area.y + Math.round((area.height - newHeight) / 2));
-  return true;
 });
 ipcMain.handle('set-photo-fullscreen', (event, fullscreen) => {
   if (!photoWindow || photoWindow.isDestroyed() || event.sender !== photoWindow.webContents || typeof fullscreen !== 'boolean') return false;

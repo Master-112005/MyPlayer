@@ -18,10 +18,10 @@ const FOLDER_KEY = 'photoFolders';
 const SORT_KEY = 'photosSort';
 const LAST_PATH_KEY = 'photosLastPath';
 const SLIDE_SECONDS_KEY = 'photosSlideshowSeconds';
-const DIRECT_THUMBNAIL_EXTENSIONS = new Set(['.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.gif', '.webp', '.avif', '.bmp', '.ico', '.svg']);
 const BADGE_EXTENSIONS = new Set(['.heic', '.heif', '.hif', '.dng', '.raw', '.cr2', '.cr3', '.nef', '.arw', '.orf', '.rw2', '.raf', '.pef', '.srw', '.tif', '.tiff']);
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const PRE_RENDER_LIMIT = 480;
 
 const state = {
   folders: [],
@@ -34,18 +34,24 @@ const state = {
   rescanQueued: false,
   renderQueue: [],
   rendered: 0,
+  renderScheduled: false,
+  pendingScrollTop: 0,
   startupPath: null,
   lastPath: null,
   slideSeconds: 5
 };
 
 const thumbCache = new Map();
+const thumbMisses = new Set();
 const thumbJobs = [];
+const deferredThumbJobs = [];
 const thumbTargets = new WeakMap();
 let activeThumbJobs = 0;
-const thumbConcurrency = 4;
+const THUMB_IDLE = 5;
 let toastTimer;
 let searchTimer;
+let scrollIdleTimer = 0;
+let scrolling = false;
 
 /* ---------- Small helpers ---------- */
 
@@ -57,7 +63,12 @@ const extensionOf = value => {
   const dot = name.lastIndexOf('.');
   return dot > 0 ? name.slice(dot).toLocaleLowerCase() : '';
 };
-const isDirectThumbnail = photo => DIRECT_THUMBNAIL_EXTENSIONS.has(photo.extension || extensionOf(photo.path));
+// Thumbnails are decoded by the renderer, so a full-resolution JPEG/PNG would
+// block the main thread for every tile that scrolls into view. Only formats the
+// browser cannot meaningfully downscale (vectors, animations, icons) bypass the
+// small rendition cache; everything else is decoded once by sharp off-thread.
+const DIRECT_THUMBNAIL_ONLY = new Set(['.svg', '.gif', '.ico']);
+const isDirectThumbnail = photo => DIRECT_THUMBNAIL_ONLY.has(photo.extension || extensionOf(photo.path));
 const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 
 function formatDate(value) {
@@ -85,9 +96,22 @@ function photoDate(photo) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+const photoTimeCache = new WeakMap();
+function photoTime(photo) {
+  const cached = photoTimeCache.get(photo);
+  if (cached !== undefined) return cached;
+  const time = photoDate(photo)?.getTime() ?? 0;
+  photoTimeCache.set(photo, time);
+  return time;
+}
+
+const photoDateLabelCache = new WeakMap();
 function dateLabel(photo) {
-  const date = photoDate(photo);
-  return date ? formatDate(date) : '';
+  const cached = photoDateLabelCache.get(photo);
+  if (cached !== undefined) return cached;
+  const label = formatDate(photo.modifiedAt);
+  photoDateLabelCache.set(photo, label);
+  return label;
 }
 
 /* ---------- Settings and folder persistence ---------- */
@@ -162,17 +186,14 @@ async function refreshLibrary({ silent = false, keepScroll = false } = {}) {
     return;
   }
   state.scanning = true;
-  const scrollTop = photosLibrary.scrollTop;
   if (!silent) photoSummary.textContent = 'Scanning photos…';
   try {
     state.photos = state.folders.length ? await scanFolders(state.folders) : [];
     playerApi.watchPhotoFolders(state.folders);
-    state.filtered = computeFiltered();
     renderFolders();
-    renderGrid();
+    renderGrid({ preserveScroll: keepScroll });
     updateSummary();
     updateResumeButton();
-    if (keepScroll) requestAnimationFrame(() => { photosLibrary.scrollTop = scrollTop; });
   } finally {
     state.scanning = false;
     updateSummary();
@@ -192,7 +213,6 @@ function openStartupPath(path) {
   state.query = '';
   photoSearch.value = '';
   state.folderFilter = 'all';
-  state.filtered = computeFiltered();
   renderFolders();
   renderGrid();
   const index = state.filtered.findIndex(item => item.path === photo.path);
@@ -214,14 +234,20 @@ const SEARCH_FIELDS = {
   year: 'date', date: 'date'
 };
 
+const photoHaystackCache = new WeakMap();
+
 function photoHaystacks(photo) {
+  const cached = photoHaystackCache.get(photo);
+  if (cached) return cached;
   const date = photoDate(photo);
-  return {
+  const fields = {
     name: `${photo.title || ''} ${photo.filename || ''}`.toLocaleLowerCase(),
     folder: `${photo.library || ''} ${photo.folder || ''}`.toLocaleLowerCase(),
     format: `${photo.format || ''} ${photo.extension || ''}`.toLocaleLowerCase(),
     date: `${date ? formatDate(date) : ''} ${date ? date.getFullYear() : ''}`.toLocaleLowerCase()
   };
+  photoHaystackCache.set(photo, fields);
+  return fields;
 }
 
 function scorePhoto(photo, tokens) {
@@ -260,8 +286,8 @@ function scorePhoto(photo, tokens) {
 
 function comparePhotos(left, right) {
   if (state.sort === 'name') return collator.compare(left.filename, right.filename);
-  const leftTime = photoDate(left)?.getTime() ?? 0;
-  const rightTime = photoDate(right)?.getTime() ?? 0;
+  const leftTime = photoTime(left);
+  const rightTime = photoTime(right);
   return state.sort === 'oldest' ? leftTime - rightTime : rightTime - leftTime;
 }
 
@@ -280,18 +306,42 @@ function computeFiltered() {
 }
 
 function applySearch() {
-  state.query = photoSearch.value;
-  state.filtered = computeFiltered();
+  const nextQuery = photoSearch.value;
+  if (nextQuery === state.query) return;
+  state.query = nextQuery;
   renderGrid();
   updateSummary();
 }
 
 /* ---------- Thumbnails ---------- */
 
+function thumbDistance(card) {
+  const center = photosLibrary.scrollTop + photosLibrary.clientHeight / 2;
+  return Math.abs((card.offsetTop + card.offsetHeight / 2) - center);
+}
+
 function startThumbJobs() {
-  while (activeThumbJobs < thumbConcurrency && thumbJobs.length) {
-    const job = thumbJobs.shift();
-    if (!job.card.isConnected) continue;
+  // While the grid is moving, do no thumbnail work at all: no sharp jobs, no
+  // file reads, no image swaps. Native Chromium scrolling runs on the
+  // compositor, so the moment the main thread starts decoding images the
+  // scroll loses its smoothness. Everything is picked up when the scroll
+  // settles, nearest tile first.
+  if (scrolling) {
+    if (thumbJobs.length) deferredThumbJobs.push(...thumbJobs.splice(0));
+    return;
+  }
+  const limit = THUMB_IDLE;
+  while (activeThumbJobs < limit && thumbJobs.length) {
+    let bestIndex = -1;
+    let bestDistance = Infinity;
+    for (let index = 0; index < thumbJobs.length; index++) {
+      const card = thumbJobs[index].card;
+      if (!card.isConnected) { thumbJobs.splice(index, 1); index--; continue; }
+      const distance = thumbDistance(card);
+      if (distance < bestDistance) { bestDistance = distance; bestIndex = index; }
+    }
+    if (bestIndex < 0) return;
+    const job = thumbJobs.splice(bestIndex, 1)[0];
     activeThumbJobs++;
     loadThumbnail(job.card, job.photo).finally(() => {
       activeThumbJobs--;
@@ -308,14 +358,34 @@ async function loadThumbnail(card, photo) {
   let url = '';
   if (isDirectThumbnail(photo)) {
     url = playerApi.photoFileUrl(photo.path);
+  } else if (scrolling && thumbMisses.has(photo.path)) {
+    // Already known to need a fresh rendition; do not even ask the main
+    // process while the grid is moving.
+    deferredThumbJobs.push({ card, photo });
+    return;
   } else {
-    const rendition = await playerApi.getPhotoRendition(photo.path, 480);
-    url = rendition?.url || '';
+    try {
+      const rendition = await playerApi.getPhotoRendition(photo.path, 360, { allowRender: !scrolling });
+      url = rendition?.url || '';
+    } catch {
+      url = '';
+    }
   }
   if (!url) {
-    card.classList.add('thumb-error');
+    if (scrolling) {
+      // Cache miss while the grid is moving: retry when the scroll stops.
+      thumbMisses.add(photo.path);
+      deferredThumbJobs.push({ card, photo });
+      return;
+    }
+    if (card.isConnected) card.classList.add('thumb-error');
     return;
   }
+  if (scrolling) {
+    if (card.isConnected) deferredThumbJobs.push({ card, photo });
+    return;
+  }
+  thumbMisses.delete(photo.path);
   thumbCache.set(photo.path, url);
   while (thumbCache.size > 1600) thumbCache.delete(thumbCache.keys().next().value);
   if (card.isConnected) applyThumbnail(card, url);
@@ -324,8 +394,12 @@ async function loadThumbnail(card, photo) {
 function applyThumbnail(card, url) {
   const image = card.querySelector('img');
   if (!image) return;
-  image.onload = () => card.classList.add('thumb-loaded');
+  if (image.getAttribute('src') === url) return;
   image.onerror = () => card.classList.add('thumb-error');
+  // The rendition is already only a few hundred pixels wide, so Chromium's
+  // async decoder handles it without a main-thread stall. Waiting for
+  // decode() made tiles appear noticeably later than they were ready.
+  image.onload = () => { if (card.isConnected) card.classList.add('thumb-loaded'); };
   image.src = url;
 }
 
@@ -337,7 +411,7 @@ const thumbObserver = new IntersectionObserver(entries => {
     if (target) thumbJobs.push(target);
   }
   startThumbJobs();
-}, { root: photosLibrary, rootMargin: '320px 0px' });
+}, { root: photosLibrary, rootMargin: '640px 0px' });
 
 /* ---------- Library rendering ---------- */
 
@@ -352,7 +426,7 @@ function createPhotoCard(photo, index) {
   const image = document.createElement('img');
   image.alt = photo.title || photo.filename;
   image.decoding = 'async';
-  image.loading = 'lazy';
+  image.loading = 'eager';
   image.draggable = false;
 
   const shade = document.createElement('span');
@@ -380,29 +454,89 @@ function createPhotoCard(photo, index) {
   return card;
 }
 
-function renderGrid() {
-  state.filtered = computeFiltered();
-  state.renderQueue = state.filtered;
-  state.rendered = 0;
-  photoGrid.replaceChildren();
+function samePhotoPaths(left, right) {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    if (left[index].path !== right[index].path) return false;
+  }
+  return true;
+}
+
+function renderGrid({ preserveScroll = false } = {}) {
+  const previousScrollTop = preserveScroll ? photosLibrary.scrollTop : 0;
+  const next = computeFiltered();
+  const complete = state.rendered >= state.filtered.length;
+  state.filtered = next;
   photosEmpty.classList.toggle('hidden', state.photos.length > 0);
   photosLibrary.classList.toggle('empty-library', state.photos.length === 0);
+  if (complete && samePhotoPaths(next, state.renderQueue)) {
+    return;
+  }
+  state.renderQueue = next;
+  state.rendered = 0;
+  state.pendingScrollTop = previousScrollTop;
+  photoGrid.replaceChildren();
   renderNextChunk();
 }
 
 function renderNextChunk() {
+  state.renderScheduled = false;
   if (state.rendered >= state.renderQueue.length) return;
-  const end = Math.min(state.rendered + 260, state.renderQueue.length);
+  const end = Math.min(state.rendered + 60, state.renderQueue.length);
   const fragment = document.createDocumentFragment();
   for (let index = state.rendered; index < end; index++) {
     fragment.append(createPhotoCard(state.renderQueue[index], index));
   }
   photoGrid.append(fragment);
   state.rendered = end;
+  // Chunked rendering briefly shortens the grid, so a refresh would clamp the
+  // old scroll offset to the first batch. Re-apply it as later batches arrive.
+  if (state.pendingScrollTop) {
+    const max = photosLibrary.scrollHeight - photosLibrary.clientHeight;
+    if (max >= state.pendingScrollTop || state.rendered >= state.renderQueue.length) {
+      photosLibrary.scrollTop = Math.max(0, Math.min(state.pendingScrollTop, max));
+      state.pendingScrollTop = 0;
+    }
+  }
+  // Build the rest of the grid during idle time so scrolling never has to
+  // create a batch of cards. Very large libraries still append on demand.
+  if (!scrolling && state.rendered < state.renderQueue.length && state.rendered < PRE_RENDER_LIMIT) scheduleIdleChunk();
+}
+
+let idleChunkHandle = 0;
+
+function scheduleIdleChunk() {
+  if (idleChunkHandle) return;
+  const run = () => {
+    idleChunkHandle = 0;
+    if (scrolling || state.renderScheduled) return;
+    if (state.rendered >= state.renderQueue.length) return;
+    queueNextChunk();
+  };
+  idleChunkHandle = 'requestIdleCallback' in window
+    ? requestIdleCallback(run, { timeout: 250 })
+    : setTimeout(run, 80);
+}
+
+function queueNextChunk() {
+  if (state.renderScheduled) return;
+  state.renderScheduled = true;
+  requestAnimationFrame(renderNextChunk);
 }
 
 photosLibrary.addEventListener('scroll', () => {
-  if (photosLibrary.scrollTop + photosLibrary.clientHeight >= photosLibrary.scrollHeight - 900) renderNextChunk();
+  scrolling = true;
+  clearTimeout(scrollIdleTimer);
+  scrollIdleTimer = setTimeout(() => {
+    scrolling = false;
+    if (state.rendered < state.renderQueue.length) queueNextChunk();
+    if (deferredThumbJobs.length) {
+      thumbJobs.push(...deferredThumbJobs.splice(0));
+    }
+    startThumbJobs();
+  }, 150);
+  if (photosLibrary.scrollTop + photosLibrary.clientHeight >= photosLibrary.scrollHeight - 900) queueNextChunk();
 }, { passive: true });
 
 function renderFolders() {
@@ -610,7 +744,6 @@ photoResume.addEventListener('click', () => {
   state.query = '';
   photoSearch.value = '';
   state.folderFilter = 'all';
-  state.filtered = computeFiltered();
   renderFolders();
   renderGrid();
   const index = state.filtered.findIndex(photo => photo.path === state.lastPath);

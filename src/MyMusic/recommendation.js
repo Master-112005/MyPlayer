@@ -811,5 +811,5 @@
 
   }
 
-  window.RecomendationAlgorithm = Object.freeze({ create });
+  window.Recommendation = Object.freeze({ create });
 })();

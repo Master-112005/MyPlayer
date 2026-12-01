@@ -70,6 +70,7 @@
       <div class="edit-view hidden" id="editView">
         <div class="edit-canvas-wrap" id="editCanvasWrap">
           <canvas id="editCanvas"></canvas>
+          <canvas class="edit-compare-canvas" id="editCompareCanvas" aria-hidden="true"></canvas>
           <div class="crop-layer hidden" id="cropLayer">
             <div class="crop-box" id="cropBox" data-handle="move">
               <span class="crop-rule v" aria-hidden="true"></span>
@@ -85,7 +86,13 @@
             </div>
           </div>
         </div>
+        <span class="edit-compare-tag" aria-hidden="true">Original</span>
         <div class="edit-preparing hidden" id="editPreparing" role="status"><span></span><small>Preparing the editor…</small></div>
+        <div class="edit-zoom" id="editZoom" role="group" aria-label="Zoom the preview">
+          <button type="button" data-edit-zoom="out" title="Zoom out" aria-label="Zoom out">−</button>
+          <button type="button" data-edit-zoom="fit" id="editZoomLabel" title="Reset zoom" aria-label="Reset zoom">100%</button>
+          <button type="button" data-edit-zoom="in" title="Zoom in" aria-label="Zoom in">+</button>
+        </div>
       </div>
     </section>
 
@@ -113,6 +120,7 @@
           <span id="editSubtitle">Adjustments are saved as a new copy</span>
         </div>
         <div class="edit-head-actions">
+          <button class="edit-text-button edit-compare-button" id="editCompare" type="button" title="Show the original, click again to return to your edits" aria-label="Show the original, click again to return to your edits" aria-pressed="false">Compare</button>
           <button class="edit-text-button" id="editReset" type="button">Reset</button>
           <button class="edit-save-button" id="editSave" type="button">Save copy</button>
           <button class="edit-icon-button" id="editClose" type="button" title="Close editor" aria-label="Close editor">
@@ -123,42 +131,22 @@
 
       <div class="edit-body">
         <nav class="edit-tabs" id="editTabs" aria-label="Editing tools">
-          <button type="button" class="active" data-tool="adjust">Adjust</button>
-          <button type="button" data-tool="filter">Filters</button>
-          <button type="button" data-tool="crop">Crop</button>
-          <button type="button" data-tool="rotate">Rotate</button>
+          <button type="button" data-tool="filter">Presets</button>
+          <button type="button" class="active" data-tool="light">Light</button>
+          <button type="button" data-tool="color">Color</button>
+          <button type="button" data-tool="mixer">Mixer</button>
+          <button type="button" data-tool="grading">Grading</button>
+          <button type="button" data-tool="curve">Curve</button>
+          <button type="button" data-tool="detail">Detail</button>
+          <button type="button" data-tool="effects">Effects</button>
+          <button type="button" data-tool="optics">Optics</button>
+          <button type="button" data-tool="geometry">Geometry</button>
+          <button type="button" data-tool="mask">Masking</button>
         </nav>
 
         <div class="edit-panels">
-          <div class="edit-panel" data-panel="adjust">
-            <label class="edit-slider">
-              <span>Exposure</span>
-              <input type="range" id="editExposure" min="-100" max="100" step="1" value="0">
-              <output id="editExposureValue">0</output>
-            </label>
-            <label class="edit-slider">
-              <span>Contrast</span>
-              <input type="range" id="editContrast" min="-100" max="100" step="1" value="0">
-              <output id="editContrastValue">0</output>
-            </label>
-            <label class="edit-slider">
-              <span>Saturation</span>
-              <input type="range" id="editSaturation" min="-100" max="100" step="1" value="0">
-              <output id="editSaturationValue">0</output>
-            </label>
-            <label class="edit-slider">
-              <span>Warmth</span>
-              <input type="range" id="editWarmth" min="-100" max="100" step="1" value="0">
-              <output id="editWarmthValue">0</output>
-            </label>
-            <label class="edit-slider edit-slider-wide">
-              <span>Fade</span>
-              <input type="range" id="editFade" min="0" max="100" step="1" value="0">
-              <output id="editFadeValue">0</output>
-            </label>
-          </div>
-
           <div class="edit-panel hidden" data-panel="filter">
+            <h4 class="edit-group-title">Presets</h4>
             <div class="edit-filter-grid">
               <button type="button" class="edit-filter active" data-filter="original">Original</button>
               <button type="button" class="edit-filter" data-filter="vivid">Vivid</button>
@@ -171,7 +159,225 @@
             </div>
           </div>
 
-          <div class="edit-panel hidden" data-panel="crop">
+          <div class="edit-panel" data-panel="light">
+            <h4 class="edit-group-title">Tone</h4>
+            <label class="edit-slider">
+              <span>Exposure</span>
+              <output>0</output>
+              <input type="range" data-adjust="exposure" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Brightness</span>
+              <output>0</output>
+              <input type="range" data-adjust="brightness" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Contrast</span>
+              <output>0</output>
+              <input type="range" data-adjust="contrast" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Highlights</span>
+              <output>0</output>
+              <input type="range" data-adjust="highlights" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Shadows</span>
+              <output>0</output>
+              <input type="range" data-adjust="shadows" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Whites</span>
+              <output>0</output>
+              <input type="range" data-adjust="whites" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Blacks</span>
+              <output>0</output>
+              <input type="range" data-adjust="blacks" min="-100" max="100" step="1" value="0">
+            </label>
+          </div>
+
+          <div class="edit-panel hidden" data-panel="color">
+            <h4 class="edit-group-title">White balance</h4>
+            <label class="edit-slider">
+              <span>Temperature</span>
+              <output>0</output>
+              <input type="range" data-adjust="temperature" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Tint</span>
+              <output>0</output>
+              <input type="range" data-adjust="tint" min="-100" max="100" step="1" value="0">
+            </label>
+            <h4 class="edit-group-title">Presence</h4>
+            <label class="edit-slider">
+              <span>Vibrance</span>
+              <output>0</output>
+              <input type="range" data-adjust="vibrance" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Saturation</span>
+              <output>0</output>
+              <input type="range" data-adjust="saturation" min="-100" max="100" step="1" value="0">
+            </label>
+            <h4 class="edit-group-title">Color balance</h4>
+            <label class="edit-slider edit-slider-wide">
+              <span>Hue shift</span>
+              <output>0</output>
+              <input type="range" data-adjust="colorBalance" min="-100" max="100" step="1" value="0">
+            </label>
+          </div>
+
+          <div class="edit-panel hidden" data-panel="mixer">
+            <h4 class="edit-group-title">Color mixer</h4>
+            <div class="edit-segment" role="group" aria-label="Mixer mode">
+              <button type="button" class="active" data-mixer-mode="hsl">HSL</button>
+              <button type="button" data-mixer-mode="point">Point Color</button>
+              <button type="button" data-mixer-mode="range">Color Range</button>
+            </div>
+            <div class="edit-channel-row">
+              <button type="button" class="edit-channel active" data-mixer-channel="red">Red</button>
+              <button type="button" class="edit-channel" data-mixer-channel="orange">Orange</button>
+              <button type="button" class="edit-channel" data-mixer-channel="yellow">Yellow</button>
+              <button type="button" class="edit-channel" data-mixer-channel="green">Green</button>
+              <button type="button" class="edit-channel" data-mixer-channel="aqua">Aqua</button>
+              <button type="button" class="edit-channel" data-mixer-channel="blue">Blue</button>
+              <button type="button" class="edit-channel" data-mixer-channel="purple">Purple</button>
+              <button type="button" class="edit-channel" data-mixer-channel="magenta">Magenta</button>
+            </div>
+            <label class="edit-slider">
+              <span>Hue</span>
+              <output>0</output>
+              <input type="range" data-mixer-adjust="hue" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Saturation</span>
+              <output>0</output>
+              <input type="range" data-mixer-adjust="sat" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Luminance</span>
+              <output>0</output>
+              <input type="range" data-mixer-adjust="lum" min="-100" max="100" step="1" value="0">
+            </label>
+          </div>
+
+          <div class="edit-panel hidden" data-panel="grading">
+            <h4 class="edit-group-title">Color grading</h4>
+            <div class="edit-grade-grid">
+              <label class="edit-grade"><span>Shadows</span><input type="color" data-grade="gradeShadows" value="#808080"></label>
+              <label class="edit-grade"><span>Midtones</span><input type="color" data-grade="gradeMidtones" value="#808080"></label>
+              <label class="edit-grade"><span>Highlights</span><input type="color" data-grade="gradeHighlights" value="#808080"></label>
+              <label class="edit-grade"><span>Global</span><input type="color" data-grade="gradeGlobal" value="#808080"></label>
+            </div>
+            <label class="edit-slider">
+              <span>Blending</span>
+              <output>50</output>
+              <input type="range" data-adjust="gradeBlending" min="0" max="100" step="1" value="50">
+            </label>
+            <label class="edit-slider">
+              <span>Balance</span>
+              <output>0</output>
+              <input type="range" data-adjust="gradeBalance" min="-100" max="100" step="1" value="0">
+            </label>
+          </div>
+
+          <div class="edit-panel hidden" data-panel="curve">
+            <h4 class="edit-group-title">Tone curve</h4>
+            <div class="edit-chip-row">
+              <button type="button" class="edit-chip active" data-curve-channel="rgb">RGB</button>
+              <button type="button" class="edit-chip" data-curve-channel="r">Red</button>
+              <button type="button" class="edit-chip" data-curve-channel="g">Green</button>
+              <button type="button" class="edit-chip" data-curve-channel="b">Blue</button>
+            </div>
+            <canvas id="curveCanvas" width="320" height="118"></canvas>
+            <div class="edit-actions-row">
+              <button type="button" class="edit-secondary" id="curveReset">Reset curve</button>
+            </div>
+          </div>
+
+          <div class="edit-panel hidden" data-panel="detail">
+            <h4 class="edit-group-title">Sharpening</h4>
+            <label class="edit-slider">
+              <span>Amount</span>
+              <output>0</output>
+              <input type="range" data-adjust="sharpen" min="0" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Radius</span>
+              <output>1.0 px</output>
+              <input type="range" data-adjust="sharpenRadius" min="0.3" max="6" step="0.1" value="1" data-decimals="1" data-suffix=" px">
+            </label>
+            <label class="edit-slider">
+              <span>Masking</span>
+              <output>0</output>
+              <input type="range" data-adjust="sharpenMask" min="0" max="100" step="1" value="0">
+            </label>
+            <h4 class="edit-group-title">Noise reduction</h4>
+            <label class="edit-slider">
+              <span>Luminance</span>
+              <output>0</output>
+              <input type="range" data-adjust="denoise" min="0" max="100" step="1" value="0">
+            </label>
+          </div>
+
+          <div class="edit-panel hidden" data-panel="effects">
+            <h4 class="edit-group-title">Light</h4>
+            <label class="edit-slider">
+              <span>Glow</span>
+              <output>0</output>
+              <input type="range" data-adjust="glow" min="0" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Bloom</span>
+              <output>0</output>
+              <input type="range" data-adjust="bloom" min="0" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Blur</span>
+              <output>0</output>
+              <input type="range" data-adjust="blur" min="0" max="100" step="1" value="0">
+            </label>
+            <h4 class="edit-group-title">Film</h4>
+            <label class="edit-slider">
+              <span>Grain</span>
+              <output>0</output>
+              <input type="range" data-adjust="grain" min="0" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Fade</span>
+              <output>0</output>
+              <input type="range" data-adjust="fade" min="0" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Vignette</span>
+              <output>0</output>
+              <input type="range" data-adjust="vignette" min="-100" max="100" step="1" value="0">
+            </label>
+          </div>
+
+          <div class="edit-panel hidden" data-panel="optics">
+            <h4 class="edit-group-title">Lens</h4>
+            <label class="edit-slider">
+              <span>Lens correction</span>
+              <output>0</output>
+              <input type="range" data-adjust="lensCorrection" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Chromatic aberration</span>
+              <output>0</output>
+              <input type="range" data-adjust="chromatic" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Distortion</span>
+              <output>0</output>
+              <input type="range" data-adjust="distortion" min="-100" max="100" step="1" value="0">
+            </label>
+          </div>
+
+          <div class="edit-panel hidden" data-panel="geometry">
+            <h4 class="edit-group-title">Crop</h4>
             <div class="edit-crop-actions">
               <button type="button" class="edit-aspect active" data-aspect="free">Free</button>
               <button type="button" class="edit-aspect" data-aspect="1">1:1</button>
@@ -180,19 +386,84 @@
               <button type="button" class="edit-aspect" data-aspect="1.7777778">16:9</button>
               <button type="button" class="edit-aspect" data-aspect="original">Original</button>
             </div>
-            <div class="edit-crop-confirm">
-              <button type="button" class="edit-secondary" id="editCropClear">Clear crop</button>
-              <button type="button" class="edit-primary" id="editCropApply">Apply crop</button>
+            <div class="edit-actions-row">
+              <button type="button" class="edit-secondary" id="editCropToggle">Adjust crop</button>
+              <button type="button" class="edit-secondary" id="editCropClear">Clear</button>
+              <button type="button" class="edit-primary" id="editCropApply">Apply</button>
             </div>
-          </div>
-
-          <div class="edit-panel hidden" data-panel="rotate">
+            <h4 class="edit-group-title">Transform</h4>
+            <label class="edit-slider">
+              <span>Straighten</span>
+              <output>0°</output>
+              <input type="range" data-adjust="straighten" min="-45" max="45" step="0.1" value="0" data-decimals="1" data-suffix="°">
+            </label>
+            <label class="edit-slider">
+              <span>Scale</span>
+              <output>100%</output>
+              <input type="range" data-adjust="scale" min="20" max="300" step="1" value="100" data-suffix="%">
+            </label>
+            <label class="edit-slider">
+              <span>Perspective H</span>
+              <output>0</output>
+              <input type="range" data-adjust="perspectiveH" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Perspective V</span>
+              <output>0</output>
+              <input type="range" data-adjust="perspectiveV" min="-100" max="100" step="1" value="0">
+            </label>
+            <h4 class="edit-group-title">Rotate &amp; flip</h4>
             <div class="edit-rotate-grid">
               <button type="button" data-rotate="left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 4.5 9.5 9 14"/><path d="M4.5 9.5h8.2a6 6 0 1 1 0 12H9"/></svg><span>Left</span></button>
               <button type="button" data-rotate="right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4.5 4.5L15 14"/><path d="M19.5 9.5h-8.2a6 6 0 1 0 0 12H15"/></svg><span>Right</span></button>
               <button type="button" data-rotate="flip-h"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18"/><path d="M8 7 4 12l4 5M16 7l4 5-4 5"/></svg><span>Flip H</span></button>
               <button type="button" data-rotate="flip-v"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><path d="M7 8l5-4 5 4M7 16l5 4 5-4"/></svg><span>Flip V</span></button>
             </div>
+          </div>
+
+          <div class="edit-panel hidden" data-panel="mask">
+            <h4 class="edit-group-title">Mask shape</h4>
+            <div class="edit-segment" role="group" aria-label="Mask shape">
+              <button type="button" class="active" data-mask-type="none">None</button>
+              <button type="button" data-mask-type="linear">Linear</button>
+              <button type="button" data-mask-type="radial">Radial</button>
+            </div>
+            <label class="edit-slider">
+              <span>Angle</span>
+              <output>0°</output>
+              <input type="range" data-adjust="maskAngle" min="0" max="360" step="1" value="0" data-suffix="°">
+            </label>
+            <label class="edit-slider">
+              <span>Position</span>
+              <output>50</output>
+              <input type="range" data-adjust="maskPosition" min="0" max="100" step="1" value="50">
+            </label>
+            <label class="edit-slider">
+              <span>Size</span>
+              <output>60</output>
+              <input type="range" data-adjust="maskSize" min="5" max="200" step="1" value="60">
+            </label>
+            <label class="edit-slider">
+              <span>Feather</span>
+              <output>50</output>
+              <input type="range" data-adjust="maskFeather" min="1" max="100" step="1" value="50">
+            </label>
+            <h4 class="edit-group-title">Mask adjustment</h4>
+            <label class="edit-slider">
+              <span>Exposure</span>
+              <output>0</output>
+              <input type="range" data-adjust="maskExposure" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Contrast</span>
+              <output>0</output>
+              <input type="range" data-adjust="maskContrast" min="-100" max="100" step="1" value="0">
+            </label>
+            <label class="edit-slider">
+              <span>Saturation</span>
+              <output>0</output>
+              <input type="range" data-adjust="maskSaturation" min="-100" max="100" step="1" value="0">
+            </label>
           </div>
         </div>
       </div>

@@ -17,15 +17,15 @@ contextBridge.exposeInMainWorld('player', {
   choosePhotoFolder: () => ipcRenderer.invoke('choose-photo-folder'),
   scanPhotoFolder: folder => ipcRenderer.invoke('scan-photo-folder', folder),
   watchPhotoFolders: folders => ipcRenderer.invoke('watch-photo-folders', folders),
-  getPhotoRendition: (filePath, maxSize) => ipcRenderer.invoke('photo-rendition', filePath, maxSize),
+  getPhotoRendition: (filePath, maxSize, options) => ipcRenderer.invoke('photo-rendition', filePath, maxSize, options),
   getPhotoMetadata: filePath => ipcRenderer.invoke('photo-metadata', filePath),
+  getPhotoBasic: filePath => ipcRenderer.invoke('photo-basic', filePath),
   revealPhoto: filePath => ipcRenderer.invoke('photo-reveal', filePath),
   photoFileUrl: filePath => typeof filePath === 'string' ? pathToFileURL(filePath).href : '',
   openPhotoWindow: payload => ipcRenderer.invoke('open-photo-window', payload),
   getPhotoPayload: () => ipcRenderer.invoke('photo-window-payload'),
   getPhotoData: (filePath, maxSize) => ipcRenderer.invoke('photo-data', filePath, maxSize),
   savePhotoEdit: (filePath, data, format) => ipcRenderer.invoke('save-photo-edit', filePath, data, format),
-  setPhotoAspect: (width, height) => ipcRenderer.invoke('set-photo-aspect', width, height),
   setPhotoFullscreen: fullscreen => ipcRenderer.invoke('set-photo-fullscreen', fullscreen),
   onPhotoFullscreenChanged: callback => {
     const listener = (_event, fullscreen) => callback(fullscreen);
