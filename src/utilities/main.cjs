@@ -594,6 +594,36 @@ function normalizePhotoPayload(payload) {
   return { paths, index, slideshow: payload.slideshow === true, interval };
 }
 
+// Opening a single file acts like Windows Photo Viewer: the viewer queues every
+// photo in that file's folder (sorted by name) with the opened file selected.
+async function photoOpenPayload(filePath) {
+  const target = path.resolve(filePath);
+  const folder = path.dirname(target);
+  let names = [];
+  try {
+    const entries = await fs.readdir(folder, { withFileTypes: true });
+    names = entries
+      .filter(entry => entry.isFile() && isPhotoPath(entry.name))
+      .map(entry => entry.name)
+      .sort((left, right) => left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' }));
+  } catch {}
+  let paths = names.map(name => path.join(folder, name));
+  let index = paths.findIndex(candidate => candidate.toLocaleLowerCase() === target.toLocaleLowerCase());
+  if (index < 0) {
+    paths = [target, ...paths];
+    index = 0;
+  }
+  // normalizePhotoPayload caps the queue at 20000 entries; keep the opened
+  // photo inside that window when a folder holds more.
+  const limit = 20000;
+  if (paths.length > limit) {
+    const start = Math.max(0, Math.min(index - Math.floor(limit / 2), paths.length - limit));
+    paths = paths.slice(start, start + limit);
+    index -= start;
+  }
+  return { paths, index };
+}
+
 function createPhotoWindow(payload) {
   const data = normalizePhotoPayload(payload);
   if (!data) return false;
@@ -1288,7 +1318,7 @@ app.whenReady().then(async () => {
   void prunePhotoCache();
   try { const { createMpvMain } = await import('electron-mpv-video/main'); mpvMain = createMpvMain(); } catch (error) { console.error('MPV initialization failed:', error); }
   if (startupFileType === 'video') createVideoWindow(startupFilePath, path.basename(startupFilePath));
-  else if (startupFileType === 'image') createPhotoWindow({ paths: [startupFilePath], index: 0 });
+  else if (startupFileType === 'image') createPhotoWindow(await photoOpenPayload(startupFilePath));
   else createWindow(launchMode);
 });
 app.on('before-quit', () => {

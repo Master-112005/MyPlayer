@@ -221,6 +221,7 @@ function openPayload(payload) {
 
 async function showPhoto(index) {
   if (!state.paths.length) return;
+  syncNavAvailability();
   if (isEditing()) editor.close();
   const total = state.paths.length;
   state.index = ((index % total) + total) % total;
@@ -287,6 +288,14 @@ async function loadMetadata(path) {
 /* ------------------------------------------------------------------ */
 /* Navigation                                                          */
 /* ------------------------------------------------------------------ */
+
+function syncNavAvailability() {
+  const multiple = state.paths.length > 1;
+  const prev = $('prevButton');
+  const next = $('nextButton');
+  if (prev) prev.disabled = !multiple;
+  if (next) next.disabled = !multiple;
+}
 
 function go(delta) {
   if (state.paths.length < 2) return;
@@ -721,6 +730,7 @@ editor = createPhotoEditor({
 
 async function boot() {
   wireEvents();
+  syncNavAvailability();
   image.decoding = 'async';
   playerApi.onPhotoOpen(openPayload);
   playerApi.onPhotoFullscreenChanged(updateFullscreenUi);

@@ -191,6 +191,7 @@ body { user-select: none; }
 
 .viewer-nav:hover { background: rgba(255, 255, 255, .19); border-color: rgba(255, 255, 255, .36); }
 .viewer-nav:active { transform: translateY(-50%) scale(.94); }
+.viewer-nav:disabled { opacity: .28; cursor: default; pointer-events: none; }
 .viewer-nav.prev { left: 15px; }
 .viewer-nav.next { right: 15px; }
 .viewer-nav svg { width: 20px; height: 20px; }
