@@ -12,7 +12,8 @@ const ui = {
   playlistGrid: $('playlistGrid'), homeSongCount: $('homeSongCount'), favoriteSongCount: $('favoriteSongCount'), recommendationSongCount: $('recommendationSongCount'), recommendationPreview: $('recommendationPreview'), recommendationsCard: $('recommendationsCard'), homeNotes: $('homeNotes'), colorNotesToggle: $('colorNotesToggle'), homeSearch: document.querySelector('.home-search'), homeSearchButton: $('homeSearchButton'), homeRefreshButton: $('homeRefreshButton'), homeCreatePlaylistButton: $('homeCreatePlaylistButton'), homeSettingsButton: $('homeSettingsButton'), homeHomeButton: $('homeHomeButton'), playlistBackButton: $('playlistBackButton'), homeCloseButton: $('homeCloseButton'), homeMinimizeButton: $('homeMinimizeButton'), settingsFolderButton: $('settingsFolderButton'), settingsRescanButton: $('settingsRescanButton'), defaultAudioButton: $('defaultAudioButton'),
   allSongsCard: $('allSongsCard'), favoritesCard: $('favoritesCard'), playlistDialog: $('playlistDialog'), playlistForm: $('playlistForm'), miniEdgeColorToggle: $('miniEdgeColorToggle'), settingsColorToggle: $('settingsColorToggle'), settingsColorOptions: $('settingsColorOptions'), playlistMenuWrap: $('playlistMenuWrap'), playlistMenuButton: $('playlistMenuButton'), playlistMenu: $('playlistMenu'), playlistCoverGrid: $('playlistCoverGrid'), playlistMenuName: $('playlistMenuName'), playlistMenuSave: $('playlistMenuSave'), playlistMenuDelete: $('playlistMenuDelete'), recommendationsToggle: $('recommendationsToggle'),
   playlistName: $('playlistName'), cancelPlaylist: $('cancelPlaylist'), addPlaylistDialog: $('addPlaylistDialog'), addPlaylistForm: $('addPlaylistForm'), playlistChoices: $('playlistChoices'), cancelAddPlaylist: $('cancelAddPlaylist'), confirmationDialog: $('confirmationDialog'), confirmationTitle: $('confirmationTitle'), confirmationMessage: $('confirmationMessage'), nowPlayingPlay: $('nowPlayingPlay'),
-  nowPlayingBar: $('nowPlayingBar'), nowPlayingTitle: $('nowPlayingTitle'), nowPlayingArtist: $('nowPlayingArtist'), nowPlayingArt: $('nowPlayingArt')
+  nowPlayingBar: $('nowPlayingBar'), nowPlayingTitle: $('nowPlayingTitle'), nowPlayingArtist: $('nowPlayingArtist'), nowPlayingArt: $('nowPlayingArt'),
+  miniQueueButton: $('miniQueueButton'), miniQueuePanel: $('miniQueue'), miniQueueList: $('miniQueueList'), miniQueueClose: $('miniQueueClose'), miniQueueCount: $('miniQueueCount')
 };
 let tracks = [];
 let folder = localStorage.getItem('musicFolder') || '';
@@ -36,6 +37,9 @@ let toastTimer;
 let trackRequest = 0;
 let audioErrorRequest = -1;
 let miniMode = false;
+let miniQueueOpen = false;
+let miniQueueWheelLockUntil = 0;
+let miniQueueRowsTimer = 0;
 let miniResizePending = false;
 let miniModeSyncPending = true;
 let homeView = 'home';
@@ -68,6 +72,15 @@ const queueArtworkObserver = new IntersectionObserver(entries => {
     void fetchTrackInfo(track).then(() => paintQueueArtwork(entry.target, track)).catch(() => paintQueueArtwork(entry.target, track));
   }
 }, { root: document.getElementById('queueList'), rootMargin: '72px' });
+const miniQueueArtworkObserver = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    miniQueueArtworkObserver.unobserve(entry.target);
+    const track = entry.target.__musicTrack;
+    if (!track || track.artworkLoaded) { if (track) paintQueueArtwork(entry.target, track); continue; }
+    void fetchTrackInfo(track).then(() => paintQueueArtwork(entry.target, track)).catch(() => paintQueueArtwork(entry.target, track));
+  }
+}, { root: document.getElementById('miniQueueList'), rootMargin: '32px' });
 const recommendationArtworkObserver = new IntersectionObserver(entries => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
@@ -990,6 +1003,144 @@ function updateQueueBadge() {
   ui.queueButton.setAttribute('aria-label', playNextPaths.length ? `Show queue, ${playNextPaths.length} songs playing next` : 'Show queue');
   ui.queueCount.hidden = !playNextPaths.length;
   ui.queueCount.textContent = playNextPaths.length > 99 ? '99+' : String(playNextPaths.length);
+  ui.miniQueueButton.classList.toggle('has-up-next', Boolean(playNextPaths.length));
+  if (miniQueueOpen) renderMiniQueue();
+}
+function miniQueueSequence() {
+  const known = new Set(tracks.map(track => track.path));
+  const current = tracks[currentIndex] || null;
+  const sequence = (playbackPaths?.length ? playbackPaths : tracks.map(track => track.path)).filter(path => known.has(path));
+  const currentPosition = current ? sequence.indexOf(current.path) : -1;
+  let upcoming = currentPosition >= 0 ? sequence.slice(currentPosition + 1) : sequence;
+  if (current && repeatMode === 'all' && currentPosition > 0) upcoming = [...upcoming, ...sequence.slice(0, currentPosition)];
+  const queued = playNextPaths.filter(path => path !== current?.path && known.has(path));
+  const ordered = [];
+  if (current) ordered.push(current.path);
+  for (const path of [...queued, ...upcoming]) if (!ordered.includes(path)) ordered.push(path);
+  return ordered.map(path => tracks.find(track => track.path === path)).filter(Boolean);
+}
+function renderMiniQueue() {
+  if (!ui.miniQueueList) return;
+  const items = miniQueueSequence();
+  const currentPath = tracks[currentIndex]?.path;
+  const upcomingCount = items.filter(track => track.path !== currentPath).length;
+  ui.miniQueueCount.textContent = upcomingCount ? `${upcomingCount} ${upcomingCount === 1 ? 'SONG' : 'SONGS'}` : 'NOTHING QUEUED';
+  miniQueueArtworkObserver.disconnect();
+  ui.miniQueueList.replaceChildren();
+  items.forEach(track => {
+    const isCurrent = track.path === currentPath;
+    const index = tracks.indexOf(track);
+    const row = document.createElement('div');
+    row.className = `queue-item mini-queue-item${isCurrent ? ' current' : ''}${playNextPaths.includes(track.path) ? ' queued-next' : ''}`;
+    row.dataset.index = String(index);
+    row.dataset.path = track.path;
+    row.dataset.canRemove = isCurrent ? '0' : '1';
+    row.title = isCurrent ? 'Now playing' : 'Swipe right to play next · swipe left to remove';
+    const swipeNextHint = document.createElement('span');
+    swipeNextHint.className = 'queue-swipe-hint next'; swipeNextHint.setAttribute('aria-hidden', 'true');
+    swipeNextHint.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 7l5 5-5 5"/></svg>';
+    const swipeRemoveHint = document.createElement('span');
+    swipeRemoveHint.className = 'queue-swipe-hint remove'; swipeRemoveHint.setAttribute('aria-hidden', 'true');
+    swipeRemoveHint.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+    const rowContent = document.createElement('div');
+    rowContent.className = 'queue-item-content';
+    const indexCell = document.createElement('span');
+    indexCell.className = 'queue-index-cell';
+    const artwork = document.createElement('span');
+    artwork.className = 'queue-artwork';
+    artwork.setAttribute('aria-hidden', 'true');
+    const fallback = document.createElement('span');
+    fallback.className = 'queue-artwork-fallback';
+    fallback.textContent = String.fromCharCode(9835);
+    artwork.append(fallback);
+    if (track.artwork) paintQueueArtwork(artwork, track);
+    else if (!track.artworkLoaded) { artwork.__musicTrack = track; miniQueueArtworkObserver.observe(artwork); }
+    if (isCurrent && !audio.paused) {
+      const playing = document.createElement('span');
+      playing.className = 'queue-artwork-playing';
+      playing.setAttribute('aria-label', 'Now playing');
+      playing.innerHTML = '<svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="2" height="4" rx="1"/><rect x="6" y="4" width="2" height="10" rx="1"/><rect x="10" y="2" width="2" height="14" rx="1"/><rect x="14" y="6" width="2" height="6" rx="1"/></svg>';
+      artwork.append(playing);
+    }
+    const playButton = document.createElement('button');
+    playButton.type = 'button';
+    playButton.className = 'queue-play';
+    playButton.title = 'Play';
+    playButton.setAttribute('aria-label', `Play ${track.title || track.filename}`);
+    playButton.innerHTML = isCurrent && !audio.paused
+      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h3v12H8zM14 6h3v12h-3z"/></svg>'
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 10 6-10 6V6Z"/></svg>';
+    indexCell.append(artwork, playButton);
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'queue-select';
+    play.setAttribute('aria-label', `Play ${track.title || track.filename}`);
+    const copy = document.createElement('span');
+    copy.className = 'queue-track';
+    const title = document.createElement('strong');
+    title.textContent = track.title || track.filename.replace(/\.[^.]+$/, '');
+    const artist = document.createElement('span');
+    artist.textContent = track.artist || 'Unknown artist';
+    copy.append(title, artist);
+    play.append(copy);
+    rowContent.append(indexCell, play);
+    if (isCurrent || playNextPaths.includes(track.path)) {
+      const state = document.createElement('span');
+      state.className = 'mini-queue-state';
+      state.textContent = isCurrent ? 'NOW' : 'NEXT';
+      rowContent.append(state);
+    }
+    const playFromMini = () => {
+      if (suppressRowClick) { suppressRowClick = false; return; }
+      if (isCurrent) { closeMiniQueue(true); return; }
+      playNextPaths = playNextPaths.filter(path => path !== track.path);
+      void playTrack(index);
+      closeMiniQueue();
+    };
+    play.addEventListener('click', playFromMini);
+    playButton.addEventListener('click', playFromMini);
+    row.append(swipeNextHint, swipeRemoveHint, rowContent);
+    ui.miniQueueList.append(row);
+  });
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'mini-queue-empty';
+    empty.textContent = 'Play a song to see what comes next.';
+    ui.miniQueueList.append(empty);
+  }
+}
+function openMiniQueue() {
+  if (!miniMode || miniQueueOpen || miniResizePending || miniModeSyncPending) return;
+  miniQueueOpen = true;
+  renderMiniQueue();
+  ui.miniQueueList.scrollTop = 0;
+  ui.miniQueuePanel.classList.add('open');
+  if (!reduceMotion) {
+    // Restart the staggered row entrance on every open.
+    ui.miniQueuePanel.classList.remove('rows-in');
+    void ui.miniQueuePanel.offsetWidth;
+    ui.miniQueuePanel.classList.add('rows-in');
+    clearTimeout(miniQueueRowsTimer);
+    miniQueueRowsTimer = setTimeout(() => ui.miniQueuePanel.classList.remove('rows-in'), 700);
+  }
+  ui.miniQueuePanel.setAttribute('aria-hidden', 'false');
+  ui.miniQueueButton.classList.add('active');
+  ui.miniQueueButton.setAttribute('aria-expanded', 'true');
+}
+function closeMiniQueue(returnFocus = false) {
+  if (!miniQueueOpen) return;
+  miniQueueOpen = false;
+  clearTimeout(miniQueueRowsTimer);
+  ui.miniQueuePanel.classList.remove('open', 'rows-in');
+  ui.miniQueuePanel.setAttribute('aria-hidden', 'true');
+  ui.miniQueueButton.classList.remove('active');
+  ui.miniQueueButton.setAttribute('aria-expanded', 'false');
+  ui.miniQueueList.scrollTop = 0;
+  if (returnFocus) ui.miniQueueButton.focus({ preventScroll: true });
+}
+function toggleMiniQueue() {
+  if (miniQueueOpen) closeMiniQueue(true);
+  else openMiniQueue();
 }
 
 function updateFavorite() {
@@ -1217,7 +1368,12 @@ function queuePlayNext(index, row = null) {
 }
 function removeTrackFromQueue(path, fromQueueView = homeView === 'queue', row = null) {
   playNextPaths = playNextPaths.filter(item => item !== path);
-  if (fromQueueView && playbackPaths) playbackPaths = playbackPaths.filter(item => item !== path);
+  if (fromQueueView) {
+    // When no explicit playback queue exists yet, the visible queue is the
+    // library order. Materialise it so a removed song does not reappear.
+    const sequence = playbackPaths?.length ? playbackPaths : tracks.map(track => track.path);
+    playbackPaths = sequence.filter(item => item !== path);
+  }
   if (row) {
     row.classList.remove('queued-next');
     row.dataset.canRemove = fromQueueView || playNextPaths.includes(path) ? '1' : '0';
@@ -1329,9 +1485,15 @@ function finishSwipeRow(row, distance, velocity = 0) {
   if (!right && !left) { resetSwipeRow(row); return; }
   row.classList.remove('swiping');
   swipeCooldownUntil = Date.now() + SWIPE_SETTLE_MS;
+  const inMiniQueue = Boolean(row.closest('#miniQueueList'));
   if (right) {
-    queuePlayNext(index, row);
-    resetSwipeRow(row);
+    const queued = queuePlayNext(index, row);
+    if (!inMiniQueue || !queued) resetSwipeRow(row);
+    return;
+  }
+  if (inMiniQueue) {
+    const wasQueuedNext = playNextPaths.includes(track.path);
+    collapseQueueRow(row, () => removeTrackFromQueue(track.path, !wasQueuedNext, row));
     return;
   }
   if (homeView === 'playlist') {
@@ -1356,7 +1518,7 @@ function endWheelSwipe() {
   wheelSwipe = null;
   finishSwipeRow(row, distance);
 }
-ui.queueList.addEventListener('wheel', event => {
+function handleQueueWheelSwipe(event) {
   const now = Date.now();
   if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
   const direction = Math.sign(event.deltaX);
@@ -1404,7 +1566,9 @@ ui.queueList.addEventListener('wheel', event => {
     wheelSwipe = null;
     finishSwipeRow(gesture.row, gesture.distance);
   }, WHEEL_IDLE_MS);
-}, { passive: false });
+}
+ui.queueList.addEventListener('wheel', handleQueueWheelSwipe, { passive: false });
+ui.miniQueueList.addEventListener('wheel', handleQueueWheelSwipe, { passive: false });
 
 function endPointerSwipe(event) {
   window.removeEventListener('pointermove', movePointerSwipe);
@@ -1459,17 +1623,22 @@ function movePointerSwipe(event) {
     });
   }
 }
-ui.queueList.addEventListener('pointerdown', event => {
+function startQueuePointerSwipe(event) {
   if (swipeState || wheelSwipe || Date.now() < swipeCooldownUntil || event.isPrimary === false || (event.pointerType === 'mouse' && event.button !== 0)) return;
   const target = event.target instanceof Element ? event.target : null;
-  if (!target || target.closest('.queue-add, .queue-favorite, .queue-remove, .queue-play')) return;
+  if (!target || target.closest('.queue-add, .queue-favorite, .queue-remove')) return;
   const row = target.closest('.queue-item');
   if (!row) return;
+  // Capture the pointer so a drag that ends outside the small mini-player
+  // window still delivers pointerup instead of leaving the gesture stuck.
+  try { target.setPointerCapture(event.pointerId); } catch {}
   swipeState = { row, originX: event.clientX, startX: event.clientX, startY: event.clientY, pendingX: event.clientX, pointerId: event.pointerId, horizontal: false, clickTimer: 0, lastX: event.clientX, lastTime: performance.now(), velocity: 0, frame: 0 };
   window.addEventListener('pointermove', movePointerSwipe);
   window.addEventListener('pointerup', endPointerSwipe);
   window.addEventListener('pointercancel', endPointerSwipe);
-});
+}
+ui.queueList.addEventListener('pointerdown', startQueuePointerSwipe);
+ui.miniQueueList.addEventListener('pointerdown', startQueuePointerSwipe);
 
 function restartCurrentTrack() {
   if (currentIndex >= 0) return playTrack(currentIndex);
@@ -1633,6 +1802,7 @@ async function resizePlayer(mini, destination = 'player') {
   miniResizePending = true;
   const shell = document.querySelector('.window-shell');
   const requestedMode = Boolean(mini);
+  if (!requestedMode) closeMiniQueue();
   const previousMode = miniMode;
   let fadeOut;
   let fadeIn;
@@ -1766,6 +1936,39 @@ ui.playbackOptionsButton.addEventListener('click', () => {
   updatePlaybackOptions();
 });
 ui.miniPlaybackOptionsButton.addEventListener('click', () => ui.playbackOptionsButton.click());
+ui.miniQueueButton.addEventListener('click', () => { if (miniMode) toggleMiniQueue(); });
+ui.miniQueueClose.addEventListener('click', () => closeMiniQueue(true));
+document.querySelector('.window-shell').addEventListener('wheel', event => {
+  if (!miniMode || miniQueueOpen || miniResizePending || miniModeSyncPending) return;
+  // Scroll down opens the queue; scrolling up while it is closed does nothing.
+  if (event.deltaY <= 0 || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+  if (performance.now() < miniQueueWheelLockUntil) return;
+  event.preventDefault();
+  openMiniQueue();
+}, { passive: false });
+ui.miniQueuePanel.addEventListener('wheel', event => {
+  if (!miniQueueOpen || event.deltaY >= 0 || ui.miniQueueList.scrollTop > 0) return;
+  if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+  event.preventDefault();
+  // Stop this event before it reaches the shell, otherwise the same upward
+  // scroll that dismisses the queue would immediately open it again.
+  event.stopPropagation();
+  miniQueueWheelLockUntil = performance.now() + 300;
+  closeMiniQueue();
+}, { passive: false });
+window.addEventListener('keydown', event => {
+  if (!miniQueueOpen) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    closeMiniQueue(true);
+    return;
+  }
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  event.preventDefault();
+  event.stopPropagation();
+  ui.miniQueueList.scrollBy({ top: event.key === 'ArrowDown' ? 30 : -30, behavior: reduceMotion ? 'auto' : 'smooth' });
+}, true);
 ui.shuffleOption.addEventListener('click', () => {
   shuffle = !shuffle;
   if (shuffle) repeatMode = 'off';
