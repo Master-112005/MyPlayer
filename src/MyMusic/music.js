@@ -221,6 +221,66 @@ function setPlaybackPaths(paths, firstPath = tracks[currentIndex]?.path) {
   }
   playbackPaths = available;
 }
+// Keep an active playlist's queue in step with edits (adding or removing songs)
+// without resetting the order the user is currently listening to.
+function syncPlaybackQueueFromPlaylist(playlist) {
+  if (!playlist || playbackSource?.type !== 'playlist' || playbackSource.id !== playlist.id) return;
+  const available = playlist.tracks.filter(path => tracks.some(track => track.path === path));
+  const availableSet = new Set(available);
+  const previous = (playbackPaths || []).filter(path => tracks.some(track => track.path === path));
+  const kept = previous.filter(path => availableSet.has(path));
+  for (let index = 0; index < available.length; index++) {
+    const path = available[index];
+    if (kept.includes(path)) continue;
+    // New songs slot in next to the playlist neighbour already in the queue.
+    let insertAt = kept.length;
+    for (let earlier = index - 1; earlier >= 0; earlier--) {
+      const position = kept.indexOf(available[earlier]);
+      if (position >= 0) { insertAt = position + 1; break; }
+    }
+    kept.splice(insertAt, 0, path);
+  }
+  const currentPath = tracks[currentIndex]?.path;
+  // A song removed from the playlist keeps playing, so keep it at the front.
+  if (currentPath && !availableSet.has(currentPath) && !kept.includes(currentPath)) kept.unshift(currentPath);
+  playbackPaths = [...new Set(kept)];
+}
+// Spotify-style autoplay: when the selected list runs out, continue with songs
+// from the library that the recommender thinks fit the current one. Anything
+// already in the active queue is skipped.
+function continuationTrackPaths(limit = 20, exclude = new Set()) {
+  if (!tracks.length || currentIndex < 0) return [];
+  const available = new Set(tracks.map(track => track.path));
+  const seen = new Set(exclude);
+  const result = [];
+  for (const path of recommender.recommend(currentIndex)) {
+    if (result.length >= limit) break;
+    if (!available.has(path) || seen.has(path)) continue;
+    seen.add(path);
+    result.push(path);
+  }
+  return result;
+}
+function extendPlaybackQueue() {
+  const currentPath = tracks[currentIndex]?.path;
+  const sequence = (playbackPaths?.length ? playbackPaths : sourceTrackPaths()).filter(path => tracks.some(track => track.path === path));
+  const exclude = new Set([...sequence, ...playNextPaths]);
+  if (currentPath) exclude.add(currentPath);
+  const extra = continuationTrackPaths(20, exclude);
+  if (!extra.length) return false;
+  playbackPaths = [...sequence, ...extra];
+  return true;
+}
+// A one-song playlist (or the last song of any list) otherwise leaves nothing
+// after the current track, so Next/Previous would just restart it. Top up the
+// queue with autoplay picks, the way Spotify keeps playing after a context ends.
+function ensurePlaybackContinuation() {
+  if (repeatMode === 'all' || !tracks.length || currentIndex < 0) return false;
+  const sequence = (playbackPaths?.length ? playbackPaths : sourceTrackPaths()).filter(path => tracks.some(track => track.path === path));
+  const currentPosition = sequence.indexOf(tracks[currentIndex].path);
+  if (currentPosition < 0 || currentPosition < sequence.length - 1) return false;
+  return extendPlaybackQueue();
+}
 // Remember which list the current song is playing from (a playlist, favorites,
 // Made for You or the whole library) so reopening the app resumes that context
 // instead of falling back to "all songs".
@@ -675,7 +735,10 @@ function removeTrackFromPlaylist(path) {
   const playlist = playlists.find(item => item.id === selectedPlaylistId);
   if (!playlist) return;
   playlist.tracks = playlist.tracks.filter(item => item !== path);
-  if (playbackSource?.type === 'playlist' && playbackSource.id === playlist.id) setPlaybackPaths(playlist.tracks);
+  if (playbackSource?.type === 'playlist' && playbackSource.id === playlist.id) {
+    syncPlaybackQueueFromPlaylist(playlist);
+    ensurePlaybackContinuation();
+  }
   savePlaylists(); updatePlaybackHeader(); renderPlaylists(); renderQueue(); showToast(`Removed from ${playlist.name}`);
 }
 function populateMusicNotes() {
@@ -993,7 +1056,10 @@ function renderQueue() {
         if (from < 0 || to < 0 || from === to) return;
         target.tracks.splice(from, 1); target.tracks.splice(to, 0, draggedPath);
         savePlaylists(); renderPlaylists();
-        if (playbackSource?.type === 'playlist' && playbackSource.id === target.id) setPlaybackPaths(target.tracks);
+        if (playbackSource?.type === 'playlist' && playbackSource.id === target.id) {
+          setPlaybackPaths(target.tracks);
+          ensurePlaybackContinuation();
+        }
         renderQueue();
         showToast(`Moved in ${target.name}`, 1200);
         suppressRowClick = true; setTimeout(() => { suppressRowClick = false; }, 500);
@@ -1015,25 +1081,32 @@ function renderQueue() {
   updateQueueBadge();
   if (previousScrollTop && ui.queueList.scrollTop !== previousScrollTop) ui.queueList.scrollTop = previousScrollTop;
 }
+// Everything that plays after the current song, in order: manually queued
+// songs first, then the rest of the active list (wrapping for repeat-all).
+function upcomingQueuePaths() {
+  const current = tracks[currentIndex] || null;
+  // Nothing has been played yet: don't advertise the whole library as "next".
+  if (!current) return [];
+  const known = new Set(tracks.map(track => track.path));
+  const sequence = (playbackPaths?.length ? playbackPaths : tracks.map(track => track.path)).filter(path => known.has(path));
+  const currentPosition = sequence.indexOf(current.path);
+  let upcoming = currentPosition >= 0 ? sequence.slice(currentPosition + 1) : sequence;
+  if (repeatMode === 'all' && currentPosition > 0) upcoming = [...upcoming, ...sequence.slice(0, currentPosition)];
+  const queued = playNextPaths.filter(path => path !== current.path && known.has(path));
+  return [...new Set([...queued, ...upcoming])].filter(path => path !== current.path);
+}
 function updateQueueBadge() {
-  ui.queueButton.title = playNextPaths.length ? `Queue · ${playNextPaths.length} next` : 'Queue';
-  ui.queueButton.setAttribute('aria-label', playNextPaths.length ? `Show queue, ${playNextPaths.length} songs playing next` : 'Show queue');
-  ui.queueCount.hidden = !playNextPaths.length;
-  ui.queueCount.textContent = playNextPaths.length > 99 ? '99+' : String(playNextPaths.length);
-  ui.miniQueueButton.classList.toggle('has-up-next', Boolean(playNextPaths.length));
+  const upcoming = upcomingQueuePaths().length;
+  ui.queueButton.title = upcoming ? `Queue · ${upcoming} next` : 'Queue';
+  ui.queueButton.setAttribute('aria-label', upcoming ? `Show queue, ${upcoming} songs playing next` : 'Show queue');
+  ui.queueCount.hidden = !upcoming;
+  ui.queueCount.textContent = upcoming > 99 ? '99+' : String(upcoming);
+  ui.miniQueueButton.classList.toggle('has-up-next', Boolean(upcoming));
   if (miniQueueOpen) renderMiniQueue();
 }
 function miniQueueSequence() {
-  const known = new Set(tracks.map(track => track.path));
   const current = tracks[currentIndex] || null;
-  const sequence = (playbackPaths?.length ? playbackPaths : tracks.map(track => track.path)).filter(path => known.has(path));
-  const currentPosition = current ? sequence.indexOf(current.path) : -1;
-  let upcoming = currentPosition >= 0 ? sequence.slice(currentPosition + 1) : sequence;
-  if (current && repeatMode === 'all' && currentPosition > 0) upcoming = [...upcoming, ...sequence.slice(0, currentPosition)];
-  const queued = playNextPaths.filter(path => path !== current?.path && known.has(path));
-  const ordered = [];
-  if (current) ordered.push(current.path);
-  for (const path of [...queued, ...upcoming]) if (!ordered.includes(path)) ordered.push(path);
+  const ordered = current ? [current.path, ...upcomingQueuePaths()] : upcomingQueuePaths();
   return ordered.map(path => tracks.find(track => track.path === path)).filter(Boolean);
 }
 function renderMiniQueue() {
@@ -1258,6 +1331,7 @@ async function playTrack(index, autoplay = true) {
   if (!playbackPaths && shuffle) setPlaybackPaths(sourceTrackPaths(), tracks[(index + tracks.length) % tracks.length]?.path);
   savePlaybackPosition(true);
   currentIndex = (index + tracks.length) % tracks.length;
+  ensurePlaybackContinuation();
   const track = tracks[currentIndex];
   localStorage.setItem('lastPlayedTrack', track.path);
   if (pendingResume?.path.toLocaleLowerCase() !== track.path.toLocaleLowerCase()) {
@@ -1715,6 +1789,9 @@ function handleTrackEnded() {
   const current = sequence.indexOf(tracks[currentIndex]?.path);
   if (current >= 0 && current < sequence.length - 1) { moveTrack(1); return; }
   if (repeatMode === 'all' && sequence.length) { moveTrack(1); return; }
+  // Suggestions may only become available once metadata has been indexed, so
+  // retry autoplay at the end of the list before giving up.
+  if (extendPlaybackQueue()) { moveTrack(1); return; }
   setPlaying(false);
   audio.currentTime = 0;
 }
@@ -1818,10 +1895,14 @@ ui.addPlaylistForm.addEventListener('submit', event => {
     } else if (!shouldContainTrack && containsTrack) {
       playlist.tracks = playlist.tracks.filter(path => path !== trackToAdd);
       removed.push(playlist.name);
-      if (playbackSource?.type === 'playlist' && playbackSource.id === playlist.id) {
-        setPlaybackPaths(playlist.tracks, tracks[currentIndex]?.path);
-      }
     }
+  }
+  // The active playlist may have gained or lost songs; keep its playback queue
+  // (and autoplay tail) in step without interrupting the current song.
+  const activePlaylist = playbackSource?.type === 'playlist' ? playlists.find(playlist => playlist.id === playbackSource.id) : null;
+  if (activePlaylist) {
+    syncPlaybackQueueFromPlaylist(activePlaylist);
+    ensurePlaybackContinuation();
   }
   if (added.length || removed.length) {
     if (trackToPromote && addedIds.length) {
@@ -2043,6 +2124,7 @@ ui.shuffleOption.addEventListener('click', () => {
   localStorage.setItem('shuffle', String(shuffle));
   localStorage.setItem('repeatMode', repeatMode);
   if (playbackSource) setPlaybackPaths(sourceTrackPaths(), tracks[currentIndex]?.path);
+  ensurePlaybackContinuation();
   renderQueue();
   showToast(shuffle ? 'Shuffle is on' : 'Shuffle is off');
   updatePlaybackOptions();
@@ -2056,7 +2138,7 @@ ui.repeatOptions.forEach(option => option.addEventListener('click', () => {
   localStorage.setItem('shuffle', 'false');
   localStorage.setItem('repeatMode', repeatMode);
   if (wasShuffle && playbackSource) setPlaybackPaths(sourceTrackPaths(), tracks[currentIndex]?.path);
-  if (wasShuffle) renderQueue();
+  if (wasShuffle) { ensurePlaybackContinuation(); renderQueue(); }
   updatePlaybackOptions();
   if (restartEndedTrack && currentIndex >= 0) void playTrack(currentIndex);
   showToast(repeatMode === 'all' ? 'Repeat all is on' : repeatMode === 'one' ? 'Repeat one is on' : 'Repeat is off');
