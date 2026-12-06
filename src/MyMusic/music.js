@@ -38,6 +38,8 @@ let trackRequest = 0;
 let audioErrorRequest = -1;
 let miniMode = false;
 let miniQueueOpen = false;
+let miniQueueReveal = 0;
+let miniQueueSettleTimer = 0;
 let miniQueueWheelLockUntil = 0;
 let miniQueueRowsTimer = 0;
 let miniResizePending = false;
@@ -218,6 +220,21 @@ function setPlaybackPaths(paths, firstPath = tracks[currentIndex]?.path) {
     if (first > 0) available.unshift(...available.splice(first, 1));
   }
   playbackPaths = available;
+}
+// Remember which list the current song is playing from (a playlist, favorites,
+// Made for You or the whole library) so reopening the app resumes that context
+// instead of falling back to "all songs".
+function savePlaybackSource() {
+  if (!playbackSource) { localStorage.removeItem('playbackSource'); return; }
+  localStorage.setItem('playbackSource', JSON.stringify(playbackSource));
+}
+function loadPlaybackSource() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('playbackSource') || 'null'); } catch {}
+  if (!saved || typeof saved !== 'object') return null;
+  if (saved.type === 'playlist') return playlists.some(item => item.id === saved.id) ? { type: 'playlist', id: saved.id } : null;
+  if (saved.type === 'favorites' || saved.type === 'recommendations' || saved.type === 'all') return { type: saved.type };
+  return null;
 }
 function setMuted(muted) {
   audio.muted = muted;
@@ -479,7 +496,7 @@ async function deleteCurrentPlaylist() {
   if (!playlist) return;
   closePlaylistMenu();
   if (!await confirmInApp(`Remove “${playlist.name}”? The song files will stay in your library.`)) return;
-  if (playbackSource?.type === 'playlist' && playbackSource.id === playlist.id) { playbackSource = { type: 'all' }; playbackPaths = null; }
+  if (playbackSource?.type === 'playlist' && playbackSource.id === playlist.id) { playbackSource = { type: 'all' }; playbackPaths = null; savePlaybackSource(); }
   playlists = playlists.filter(item => item.id !== playlist.id);
   savePlaylists();
   updatePlaybackHeader();
@@ -1021,6 +1038,7 @@ function miniQueueSequence() {
 }
 function renderMiniQueue() {
   if (!ui.miniQueueList) return;
+  const previousScrollTop = ui.miniQueueList.scrollTop;
   const items = miniQueueSequence();
   const currentPath = tracks[currentIndex]?.path;
   const upcomingCount = items.filter(track => track.path !== currentPath).length;
@@ -1108,14 +1126,32 @@ function renderMiniQueue() {
     empty.textContent = 'Play a song to see what comes next.';
     ui.miniQueueList.append(empty);
   }
+  // Queue updates (track change, reorder) must not yank the list back to the
+  // top while it is being scrolled.
+  if (previousScrollTop) ui.miniQueueList.scrollTop = previousScrollTop;
 }
+const MINI_QUEUE_REVEAL_PX = 130;
+
+function setMiniQueueReveal(progress) {
+  miniQueueReveal = Math.min(1, Math.max(0, progress));
+  miniQueueOpen = miniQueueReveal > 0;
+  ui.miniQueuePanel.style.setProperty('--mini-queue-progress', miniQueueReveal.toFixed(4));
+  ui.miniQueuePanel.classList.toggle('open', miniQueueReveal >= 0.999);
+  ui.miniQueuePanel.setAttribute('aria-hidden', String(!miniQueueOpen));
+  ui.miniQueueButton.classList.toggle('active', miniQueueOpen);
+  ui.miniQueueButton.setAttribute('aria-expanded', String(miniQueueOpen));
+}
+
 function openMiniQueue() {
-  if (!miniMode || miniQueueOpen || miniResizePending || miniModeSyncPending) return;
-  miniQueueOpen = true;
-  renderMiniQueue();
-  ui.miniQueueList.scrollTop = 0;
-  ui.miniQueuePanel.classList.add('open');
-  if (!reduceMotion) {
+  if (!miniMode || miniResizePending || miniModeSyncPending) return;
+  const fresh = !miniQueueOpen;
+  clearTimeout(miniQueueSettleTimer);
+  if (fresh) {
+    renderMiniQueue();
+    ui.miniQueueList.scrollTop = 0;
+  }
+  setMiniQueueReveal(1);
+  if (fresh && !reduceMotion) {
     // Restart the staggered row entrance on every open.
     ui.miniQueuePanel.classList.remove('rows-in');
     void ui.miniQueuePanel.offsetWidth;
@@ -1123,24 +1159,45 @@ function openMiniQueue() {
     clearTimeout(miniQueueRowsTimer);
     miniQueueRowsTimer = setTimeout(() => ui.miniQueuePanel.classList.remove('rows-in'), 700);
   }
-  ui.miniQueuePanel.setAttribute('aria-hidden', 'false');
-  ui.miniQueueButton.classList.add('active');
-  ui.miniQueueButton.setAttribute('aria-expanded', 'true');
 }
-function closeMiniQueue(returnFocus = false) {
+function closeMiniQueue(returnFocus = false, lockWheel = true) {
+  clearTimeout(miniQueueSettleTimer);
   if (!miniQueueOpen) return;
-  miniQueueOpen = false;
+  if (lockWheel) miniQueueWheelLockUntil = performance.now() + 300;
+  setMiniQueueReveal(0);
   clearTimeout(miniQueueRowsTimer);
-  ui.miniQueuePanel.classList.remove('open', 'rows-in');
-  ui.miniQueuePanel.setAttribute('aria-hidden', 'true');
-  ui.miniQueueButton.classList.remove('active');
-  ui.miniQueueButton.setAttribute('aria-expanded', 'false');
+  ui.miniQueuePanel.classList.remove('rows-in');
   ui.miniQueueList.scrollTop = 0;
   if (returnFocus) ui.miniQueueButton.focus({ preventScroll: true });
 }
 function toggleMiniQueue() {
-  if (miniQueueOpen) closeMiniQueue(true);
+  if (miniQueueReveal >= 0.999) closeMiniQueue(true);
   else openMiniQueue();
+}
+
+// The queue follows the wheel like a sheet: scrolling down slides it up in
+// step, and once it is fully open the same gesture keeps scrolling the list.
+// Releasing mid-way snaps to whichever end is closer, so it never hangs open.
+function revealMiniQueueBy(delta) {
+  if (!miniMode || miniResizePending || miniModeSyncPending) return;
+  if (miniQueueReveal <= 0) {
+    renderMiniQueue();
+    ui.miniQueueList.scrollTop = 0;
+  }
+  setMiniQueueReveal(miniQueueReveal + delta / MINI_QUEUE_REVEAL_PX);
+  clearTimeout(miniQueueSettleTimer);
+  miniQueueSettleTimer = setTimeout(() => {
+    if (miniQueueReveal >= 0.5) openMiniQueue();
+    // A half-open sheet that falls back is not a deliberate close, so do not
+    // lock the wheel and make the next downward scroll feel unresponsive.
+    else closeMiniQueue(false, false);
+  }, 160);
+}
+
+function wheelDeltaPixels(event) {
+  if (event.deltaMode === 1) return event.deltaY * 16;
+  if (event.deltaMode === 2) return event.deltaY * 100;
+  return event.deltaY;
 }
 
 function updateFavorite() {
@@ -1170,6 +1227,7 @@ async function selectFolder() {
     currentIndex = -1;
     playbackPaths = null;
     playbackSource = null;
+    savePlaybackSource();
     audio.pause(); audio.removeAttribute('src'); audio.load(); setPlaying(false);
     ui.trackTitle.textContent = tracks.length ? 'Choose a song' : 'No music found';
     ui.trackArtist.textContent = tracks.length ? 'Your collection is ready to play' : 'Try a folder with MP3, FLAC, WAV or AAC files';
@@ -1196,6 +1254,7 @@ async function playTrack(index, autoplay = true) {
   const nextPath = tracks[(index + tracks.length) % tracks.length]?.path;
   if (nextPath && recommender.isTracking(nextPath) === false) recommender.finish(false, true, audio.duration);
   if (!playbackSource) playbackSource = { type: 'all' };
+  savePlaybackSource();
   if (!playbackPaths && shuffle) setPlaybackPaths(sourceTrackPaths(), tracks[(index + tracks.length) % tracks.length]?.path);
   savePlaybackPosition(true);
   currentIndex = (index + tracks.length) % tracks.length;
@@ -1939,22 +1998,31 @@ ui.miniPlaybackOptionsButton.addEventListener('click', () => ui.playbackOptionsB
 ui.miniQueueButton.addEventListener('click', () => { if (miniMode) toggleMiniQueue(); });
 ui.miniQueueClose.addEventListener('click', () => closeMiniQueue(true));
 document.querySelector('.window-shell').addEventListener('wheel', event => {
-  if (!miniMode || miniQueueOpen || miniResizePending || miniModeSyncPending) return;
-  // Scroll down opens the queue; scrolling up while it is closed does nothing.
-  if (event.deltaY <= 0 || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-  if (performance.now() < miniQueueWheelLockUntil) return;
-  event.preventDefault();
-  openMiniQueue();
-}, { passive: false });
-ui.miniQueuePanel.addEventListener('wheel', event => {
-  if (!miniQueueOpen || event.deltaY >= 0 || ui.miniQueueList.scrollTop > 0) return;
+  if (!miniMode || miniResizePending || miniModeSyncPending) return;
   if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+  const delta = wheelDeltaPixels(event);
+  if (delta > 0) {
+    // Fully open: let the queue list scroll natively with the same gesture.
+    if (miniQueueReveal >= 1) return;
+    if (performance.now() < miniQueueWheelLockUntil) return;
+    event.preventDefault();
+    revealMiniQueueBy(delta);
+    return;
+  }
+  // Scrolling up at the top of the list slides the sheet back down.
+  if (miniQueueReveal <= 0 || ui.miniQueueList.scrollTop > 0) return;
   event.preventDefault();
-  // Stop this event before it reaches the shell, otherwise the same upward
-  // scroll that dismisses the queue would immediately open it again.
   event.stopPropagation();
-  miniQueueWheelLockUntil = performance.now() + 300;
-  closeMiniQueue();
+  revealMiniQueueBy(delta);
+}, { passive: false });
+// The list itself is the scroll container, so wheel gestures over the header
+// (outside the list) are forwarded to it instead of doing nothing.
+ui.miniQueuePanel.addEventListener('wheel', event => {
+  if (miniQueueReveal < 1) return;
+  if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+  if (ui.miniQueueList.contains(event.target)) return;
+  event.preventDefault();
+  ui.miniQueueList.scrollTop += wheelDeltaPixels(event);
 }, { passive: false });
 window.addEventListener('keydown', event => {
   if (!miniQueueOpen) return;
@@ -2200,7 +2268,9 @@ if (startupAudioPath) {
             pendingResume = { path: tracks[lastIndex].path, time: saved.time };
           }
         } catch {}
-        playbackSource = { type: 'all' }; playbackPaths = null; void playTrack(lastIndex, false);
+        playbackSource = loadPlaybackSource() || { type: 'all' };
+        setPlaybackPaths(sourceTrackPaths(), tracks[lastIndex].path);
+        void playTrack(lastIndex, false);
       }
     }
   }).catch(() => showToast('Your saved music folder is unavailable'));

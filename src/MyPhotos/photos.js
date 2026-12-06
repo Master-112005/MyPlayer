@@ -96,10 +96,24 @@ function refreshFavorites() {
   const previous = state.favorites;
   loadFavorites();
   if (sameFavorites(previous, state.favorites)) return;
-  refreshFavoriteBadges();
+  refreshFavoriteToggles();
   renderFolders();
   if (state.favoritesOnly) renderGrid({ preserveScroll: true });
   updateSummary();
+}
+
+function toggleFavorite(photo) {
+  if (!photo) return;
+  const key = favoriteKey(photo.path);
+  const wasFavorite = state.favorites.has(key);
+  if (wasFavorite) state.favorites.delete(key);
+  else state.favorites.add(key);
+  try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...state.favorites])); } catch {}
+  refreshFavoriteToggles();
+  renderFolders();
+  updateSummary();
+  if (state.favoritesOnly) renderGrid({ preserveScroll: true });
+  showToast(wasFavorite ? 'Removed from favourites' : 'Added to favourites');
 }
 
 function formatDate(value) {
@@ -450,25 +464,43 @@ const thumbObserver = new IntersectionObserver(entries => {
 
 /* ---------- Library rendering ---------- */
 
-function createFavoriteBadge() {
-  const badge = document.createElement('span');
-  badge.className = 'photo-fav-badge';
-  badge.setAttribute('aria-hidden', 'true');
-  badge.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 20.2 4.9 13.3a4.6 4.6 0 0 1 6.5-6.5l.6.6.6-.6a4.6 4.6 0 0 1 6.5 6.5Z"/></svg>';
-  return badge;
+function createFavoriteToggle(photo) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'photo-fav-toggle';
+  button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.2 4.9 13.3a4.6 4.6 0 0 1 6.5-6.5l.6.6.6-.6a4.6 4.6 0 0 1 6.5 6.5Z"/></svg>';
+  syncFavoriteToggle(button, photo);
+  button.addEventListener('click', event => {
+    // The card behind opens the viewer; the heart must only toggle favourites.
+    event.preventDefault();
+    event.stopPropagation();
+    toggleFavorite(photo);
+  });
+  return button;
 }
 
-function refreshFavoriteBadges() {
-  for (const card of photoGrid.querySelectorAll('.photo-card')) {
-    const photo = state.renderQueue[Number(card.dataset.index)];
-    const badge = card.querySelector('.photo-fav-badge');
-    const favorite = Boolean(photo) && isFavorite(photo);
-    if (favorite && !badge) card.append(createFavoriteBadge());
-    else if (!favorite && badge) badge.remove();
+function syncFavoriteToggle(button, photo) {
+  const favorite = Boolean(photo) && isFavorite(photo);
+  button.classList.toggle('is-favorite', favorite);
+  button.setAttribute('aria-pressed', String(favorite));
+  button.title = favorite ? 'Remove from favourites' : 'Add to favourites';
+  button.setAttribute('aria-label', button.title);
+}
+
+function refreshFavoriteToggles() {
+  for (const cell of photoGrid.querySelectorAll('.photo-cell')) {
+    const photo = state.renderQueue[Number(cell.dataset.index)];
+    const button = cell.querySelector('.photo-fav-toggle');
+    if (button) syncFavoriteToggle(button, photo);
   }
 }
 
 function createPhotoCard(photo, index) {
+  const cell = document.createElement('div');
+  cell.className = 'photo-cell';
+  cell.dataset.path = photo.path;
+  cell.dataset.index = String(index);
+
   const card = document.createElement('button');
   card.type = 'button';
   card.className = 'photo-card';
@@ -500,12 +532,11 @@ function createPhotoCard(photo, index) {
     badge.textContent = photo.format || photo.extension.replace('.', '').toUpperCase();
     card.append(badge);
   }
-  if (isFavorite(photo)) card.append(createFavoriteBadge());
-
+  cell.append(card, createFavoriteToggle(photo));
   card.addEventListener('click', () => openViewerAt(Number(card.dataset.index), false));
   thumbTargets.set(card, { card, photo });
   thumbObserver.observe(card);
-  return card;
+  return cell;
 }
 
 function samePhotoPaths(left, right) {
