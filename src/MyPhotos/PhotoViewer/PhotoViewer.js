@@ -27,8 +27,10 @@ const editFormat = $('editFormat');
 const editSave = $('editSave');
 const editHint = $('editHint');
 const fullscreenButton = $('fullscreenButton');
+const favoriteButton = $('favoriteButton');
 
 const DIRECT_EXTENSIONS = new Set(['.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.gif', '.webp', '.avif', '.bmp', '.ico', '.svg']);
+const FAVORITES_KEY = 'photoFavorites';
 const DISPLAY_MAX = 2048;
 const PRELOAD_LIMIT = 3;
 const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
@@ -227,6 +229,7 @@ async function showPhoto(index) {
   state.index = ((index % total) + total) % total;
   state.current = state.paths[state.index];
   state.displayedPath = '';
+  updateFavoriteUi();
   state.loadToken++;
   const token = state.loadToken;
   state.metadata = null;
@@ -559,6 +562,49 @@ async function showInfoFor(path) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Favourites                                                          */
+/* ------------------------------------------------------------------ */
+
+function readFavorites() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]');
+    return Array.isArray(saved) ? saved.filter(path => typeof path === 'string' && path) : [];
+  } catch { return []; }
+}
+
+const favoriteKey = path => String(path || '').toLocaleLowerCase();
+
+function isFavorite(path) {
+  if (!path) return false;
+  const key = favoriteKey(path);
+  return readFavorites().some(item => favoriteKey(item) === key);
+}
+
+function updateFavoriteUi() {
+  const favorite = isFavorite(state.current);
+  favoriteButton.classList.toggle('active', favorite);
+  favoriteButton.setAttribute('aria-pressed', String(favorite));
+  favoriteButton.title = favorite ? 'Remove from favourites (H)' : 'Add to favourites (H)';
+  favoriteButton.setAttribute('aria-label', favorite ? 'Remove from favourites' : 'Add to favourites');
+}
+
+function toggleFavorite() {
+  if (!state.current) return;
+  const favorites = readFavorites();
+  const key = favoriteKey(state.current);
+  const index = favorites.findIndex(item => favoriteKey(item) === key);
+  if (index >= 0) {
+    favorites.splice(index, 1);
+    showToast('Removed from favourites');
+  } else {
+    favorites.push(state.current);
+    showToast('Added to favourites');
+  }
+  try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites)); } catch {}
+  updateFavoriteUi();
+}
+
+/* ------------------------------------------------------------------ */
 /* Fullscreen + window controls                                        */
 /* ------------------------------------------------------------------ */
 
@@ -589,6 +635,7 @@ function wireEvents() {
   $('closeButton').addEventListener('click', () => playerApi.close());
   $('minimizeButton').addEventListener('click', () => playerApi.minimize());
   fullscreenButton.addEventListener('click', toggleFullscreen);
+  favoriteButton.addEventListener('click', toggleFavorite);
   infoButton.addEventListener('click', () => toggleInfo());
   editButton.addEventListener('click', () => editor?.toggle());
   $('infoClose').addEventListener('click', () => toggleInfo(false));
@@ -672,6 +719,8 @@ function wireEvents() {
       case 'E': event.preventDefault(); editor?.toggle(); break;
       case 'f':
       case 'F': event.preventDefault(); void toggleFullscreen(); break;
+      case 'h':
+      case 'H': event.preventDefault(); toggleFavorite(); break;
       case '+':
       case '=': event.preventDefault(); setZoom(state.zoom * 1.25, true); break;
       case '-':
@@ -734,6 +783,10 @@ async function boot() {
   image.decoding = 'async';
   playerApi.onPhotoOpen(openPayload);
   playerApi.onPhotoFullscreenChanged(updateFullscreenUi);
+  window.addEventListener('storage', event => {
+    if (!event.key || event.key === FAVORITES_KEY) updateFavoriteUi();
+  });
+  window.addEventListener('focus', updateFavoriteUi);
   let payload = null;
   try { payload = await playerApi.getPhotoPayload(); } catch {}
   if (payload) openPayload(payload);

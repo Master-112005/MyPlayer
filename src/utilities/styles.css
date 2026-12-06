@@ -596,6 +596,10 @@ dialog::backdrop{border-radius:27px;clip-path:inset(0 round 27px);-webkit-clip-p
 .photo-chip:hover{border-color:rgba(255,255,255,.26);background:rgba(255,255,255,.09);color:rgba(255,255,255,.86)}
 .photo-chip.active{border-color:rgba(255,255,255,.62);background:linear-gradient(145deg,rgba(255,255,255,.26),rgba(255,255,255,.11));color:#fff;box-shadow:0 0 12px rgba(255,255,255,.16),inset 0 1px 0 rgba(255,255,255,.3)}
 .photo-chip.active em{color:rgba(255,255,255,.64)}
+.photo-chip svg{width:13px;height:13px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.photo-chip.favorites-chip.active{border-color:rgba(255,107,149,.62);background:linear-gradient(145deg,rgba(255,107,149,.28),rgba(255,107,149,.1));box-shadow:0 0 14px rgba(255,107,149,.2),inset 0 1px 0 rgba(255,255,255,.24)}
+.photo-chip.favorites-chip.active svg{fill:#ff6b95;stroke:#ff6b95;color:#ff6b95}
+.photo-chip.favorites-chip.active em{color:rgba(255,168,192,.85)}
 .photos-toolbar-right{display:flex;align-items:center;gap:7px;margin-left:auto;flex:none}
 .photos-resume{max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:7px 12px;border:1px solid rgba(255,255,255,.22);border-radius:999px;background:rgba(255,255,255,.08);color:rgba(255,255,255,.82);font:inherit;font-size:9.5px;cursor:pointer;transition:background .18s,border-color .18s}
 .photos-resume:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.4)}
@@ -620,6 +624,8 @@ dialog::backdrop{border-radius:27px;clip-path:inset(0 round 27px);-webkit-clip-p
 .photo-card-caption strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;font-weight:580;text-shadow:0 1px 5px rgba(0,0,0,.6)}
 .photo-card-caption span{font-size:8.5px;color:rgba(255,255,255,.62)}
 .photo-badge{position:absolute;top:8px;left:8px;padding:3px 6px;border:1px solid rgba(255,255,255,.24);border-radius:6px;background:rgba(12,12,12,.66);color:rgba(255,255,255,.88);font-size:7.5px;font-weight:700;letter-spacing:.6px;pointer-events:none}
+.photo-fav-badge{position:absolute;top:7px;right:7px;display:grid;place-items:center;width:22px;height:22px;border:1px solid rgba(255,107,149,.42);border-radius:50%;background:rgba(18,12,15,.72);pointer-events:none}
+.photo-fav-badge svg{width:12px;height:12px;fill:#ff6b95;stroke:#ff6b95;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .photo-card.last-viewed::after{position:absolute;inset:0;border:2px solid rgba(255,255,255,.8);border-radius:inherit;content:"";pointer-events:none;box-shadow:inset 0 0 22px rgba(255,255,255,.16)}
 .photo-card.thumb-error{background:linear-gradient(150deg,rgba(255,255,255,.04),rgba(255,255,255,.015))}
 .photo-card.thumb-error::before{position:absolute;inset:0;display:grid;place-items:center;content:"Preview unavailable";color:rgba(255,255,255,.34);font-size:9px;letter-spacing:.3px}

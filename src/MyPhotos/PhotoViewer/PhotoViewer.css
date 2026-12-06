@@ -113,6 +113,12 @@ body { user-select: none; }
 .viewer-window-button:active { transform: scale(.96); }
 .viewer-window-button.close-action:hover { background: rgba(123, 123, 123, .82); }
 
+.favorite-button svg { transition: fill .18s, transform .18s; }
+.favorite-button.active { color: #ff6b95; border-color: rgba(255, 107, 149, .55); background: linear-gradient(145deg, rgba(255, 107, 149, .26), rgba(255, 107, 149, .1)); }
+.favorite-button.active svg { fill: currentColor; }
+.favorite-button.active:hover { background: rgba(255, 107, 149, .3); border-color: rgba(255, 107, 149, .72); }
+.favorite-button.active:active svg { transform: scale(.86); }
+
 /* ---------- Stage ---------- */
 
 .viewer-stage {

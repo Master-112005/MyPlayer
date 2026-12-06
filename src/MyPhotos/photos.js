@@ -5,6 +5,7 @@ const shell = $('photosShell');
 const photoGrid = $('photoGrid');
 const photosLibrary = $('photosLibrary');
 const photosEmpty = $('photosEmpty');
+const photosFavoritesEmpty = $('photosFavoritesEmpty');
 const photosSettingsPanel = $('photosSettingsPanel');
 const photoSearch = $('photoSearch');
 const photoSort = $('photoSort');
@@ -18,6 +19,7 @@ const FOLDER_KEY = 'photoFolders';
 const SORT_KEY = 'photosSort';
 const LAST_PATH_KEY = 'photosLastPath';
 const SLIDE_SECONDS_KEY = 'photosSlideshowSeconds';
+const FAVORITES_KEY = 'photoFavorites';
 const BADGE_EXTENSIONS = new Set(['.heic', '.heif', '.hif', '.dng', '.raw', '.cr2', '.cr3', '.nef', '.arw', '.orf', '.rw2', '.raf', '.pef', '.srw', '.tif', '.tiff']);
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
@@ -27,7 +29,9 @@ const state = {
   folders: [],
   photos: [],
   filtered: [],
+  favorites: new Set(),
   folderFilter: 'all',
+  favoritesOnly: false,
   query: '',
   sort: 'newest',
   scanning: false,
@@ -70,6 +74,33 @@ const extensionOf = value => {
 const DIRECT_THUMBNAIL_ONLY = new Set(['.svg', '.gif', '.ico']);
 const isDirectThumbnail = photo => DIRECT_THUMBNAIL_ONLY.has(photo.extension || extensionOf(photo.path));
 const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
+
+const favoriteKey = value => String(value || '').toLocaleLowerCase();
+const isFavorite = photo => state.favorites.has(favoriteKey(photo.path));
+const favoriteCount = () => state.photos.reduce((count, photo) => count + (isFavorite(photo) ? 1 : 0), 0);
+
+function loadFavorites() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]');
+    state.favorites = new Set(Array.isArray(saved) ? saved.filter(path => typeof path === 'string' && path).map(favoriteKey) : []);
+  } catch { state.favorites = new Set(); }
+}
+
+function sameFavorites(left, right) {
+  if (left.size !== right.size) return false;
+  for (const value of left) if (!right.has(value)) return false;
+  return true;
+}
+
+function refreshFavorites() {
+  const previous = state.favorites;
+  loadFavorites();
+  if (sameFavorites(previous, state.favorites)) return;
+  refreshFavoriteBadges();
+  renderFolders();
+  if (state.favoritesOnly) renderGrid({ preserveScroll: true });
+  updateSummary();
+}
 
 function formatDate(value) {
   if (value === undefined || value === null || value === '') return '';
@@ -133,6 +164,8 @@ function loadSettings() {
   $('photoSlideInterval').value = String(state.slideSeconds * 1000);
 
   state.lastPath = localStorage.getItem(LAST_PATH_KEY) || null;
+
+  loadFavorites();
 }
 
 function saveFolders() {
@@ -213,6 +246,7 @@ function openStartupPath(path) {
   state.query = '';
   photoSearch.value = '';
   state.folderFilter = 'all';
+  state.favoritesOnly = false;
   renderFolders();
   renderGrid();
   const index = state.filtered.findIndex(item => item.path === photo.path);
@@ -293,6 +327,7 @@ function comparePhotos(left, right) {
 
 function computeFiltered() {
   let list = state.photos;
+  if (state.favoritesOnly) list = list.filter(isFavorite);
   if (state.folderFilter !== 'all') list = list.filter(photo => (photo.library || photo.folder) === state.folderFilter);
   const tokens = parseSearchTokens(state.query);
   if (!tokens.length) return [...list].sort(comparePhotos);
@@ -415,6 +450,24 @@ const thumbObserver = new IntersectionObserver(entries => {
 
 /* ---------- Library rendering ---------- */
 
+function createFavoriteBadge() {
+  const badge = document.createElement('span');
+  badge.className = 'photo-fav-badge';
+  badge.setAttribute('aria-hidden', 'true');
+  badge.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 20.2 4.9 13.3a4.6 4.6 0 0 1 6.5-6.5l.6.6.6-.6a4.6 4.6 0 0 1 6.5 6.5Z"/></svg>';
+  return badge;
+}
+
+function refreshFavoriteBadges() {
+  for (const card of photoGrid.querySelectorAll('.photo-card')) {
+    const photo = state.renderQueue[Number(card.dataset.index)];
+    const badge = card.querySelector('.photo-fav-badge');
+    const favorite = Boolean(photo) && isFavorite(photo);
+    if (favorite && !badge) card.append(createFavoriteBadge());
+    else if (!favorite && badge) badge.remove();
+  }
+}
+
 function createPhotoCard(photo, index) {
   const card = document.createElement('button');
   card.type = 'button';
@@ -447,6 +500,7 @@ function createPhotoCard(photo, index) {
     badge.textContent = photo.format || photo.extension.replace('.', '').toUpperCase();
     card.append(badge);
   }
+  if (isFavorite(photo)) card.append(createFavoriteBadge());
 
   card.addEventListener('click', () => openViewerAt(Number(card.dataset.index), false));
   thumbTargets.set(card, { card, photo });
@@ -469,6 +523,7 @@ function renderGrid({ preserveScroll = false } = {}) {
   const complete = state.rendered >= state.filtered.length;
   state.filtered = next;
   photosEmpty.classList.toggle('hidden', state.photos.length > 0);
+  photosFavoritesEmpty.classList.toggle('hidden', !(state.photos.length > 0 && state.favoritesOnly && !state.query.trim() && next.length === 0));
   photosLibrary.classList.toggle('empty-library', state.photos.length === 0);
   if (complete && samePhotoPaths(next, state.renderQueue)) {
     return;
@@ -550,19 +605,29 @@ function renderFolders() {
 
   const allChip = document.createElement('button');
   allChip.type = 'button';
-  allChip.className = `photo-chip${state.folderFilter === 'all' ? ' active' : ''}`;
+  allChip.className = `photo-chip${state.folderFilter === 'all' && !state.favoritesOnly ? ' active' : ''}`;
   allChip.setAttribute('role', 'tab');
-  allChip.setAttribute('aria-selected', String(state.folderFilter === 'all'));
+  allChip.setAttribute('aria-selected', String(state.folderFilter === 'all' && !state.favoritesOnly));
   allChip.innerHTML = `<span>All photos</span><em>${state.photos.length}</em>`;
   allChip.addEventListener('click', () => selectFolderFilter('all'));
   photoFolderChips.append(allChip);
 
+  const favoritesChip = document.createElement('button');
+  favoritesChip.type = 'button';
+  favoritesChip.className = `photo-chip favorites-chip${state.favoritesOnly ? ' active' : ''}`;
+  favoritesChip.setAttribute('role', 'tab');
+  favoritesChip.setAttribute('aria-selected', String(state.favoritesOnly));
+  favoritesChip.title = 'Show favourite photos only';
+  favoritesChip.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.2 4.9 13.3a4.6 4.6 0 0 1 6.5-6.5l.6.6.6-.6a4.6 4.6 0 0 1 6.5 6.5Z"/></svg><span>Favourites</span><em>${favoriteCount()}</em>`;
+  favoritesChip.addEventListener('click', selectFavoritesFilter);
+  photoFolderChips.append(favoritesChip);
+
   for (const [folder, count] of [...counts.entries()].sort((left, right) => collator.compare(left[0], right[0]))) {
     const chip = document.createElement('button');
     chip.type = 'button';
-    chip.className = `photo-chip${state.folderFilter === folder ? ' active' : ''}`;
+    chip.className = `photo-chip${state.folderFilter === folder && !state.favoritesOnly ? ' active' : ''}`;
     chip.setAttribute('role', 'tab');
-    chip.setAttribute('aria-selected', String(state.folderFilter === folder));
+    chip.setAttribute('aria-selected', String(state.folderFilter === folder && !state.favoritesOnly));
     chip.title = folder;
     chip.innerHTML = `<span>${escapeHtml(folderLabel(folder))}</span><em>${count}</em>`;
     chip.addEventListener('click', () => selectFolderFilter(folder));
@@ -590,6 +655,15 @@ function renderFolders() {
 
 function selectFolderFilter(folder) {
   state.folderFilter = folder;
+  state.favoritesOnly = false;
+  renderFolders();
+  renderGrid();
+  updateSummary();
+}
+
+function selectFavoritesFilter() {
+  state.favoritesOnly = true;
+  state.folderFilter = 'all';
   renderFolders();
   renderGrid();
   updateSummary();
@@ -606,7 +680,10 @@ function updateSummary() {
   }
   const total = state.photos.length.toLocaleString();
   const folderCount = state.folders.length;
-  if (state.folderFilter !== 'all' || state.query.trim()) {
+  if (state.favoritesOnly) {
+    const shown = state.filtered.length.toLocaleString();
+    photoSummary.textContent = `${shown} ${state.filtered.length === 1 ? 'favourite' : 'favourites'} · ${total} photos`;
+  } else if (state.folderFilter !== 'all' || state.query.trim()) {
     photoSummary.textContent = `${state.filtered.length.toLocaleString()} of ${total} photos`;
   } else {
     photoSummary.textContent = `${total} ${state.photos.length === 1 ? 'photo' : 'photos'} · ${folderCount} ${folderCount === 1 ? 'folder' : 'folders'}`;
@@ -739,11 +816,17 @@ $('photoDefaultApps').addEventListener('click', async () => {
 });
 photoSlideshowTop.addEventListener('click', openSlideshow);
 
+window.addEventListener('storage', event => {
+  if (!event.key || event.key === FAVORITES_KEY) refreshFavorites();
+});
+window.addEventListener('focus', refreshFavorites);
+
 photoResume.addEventListener('click', () => {
   if (!state.lastPath) return;
   state.query = '';
   photoSearch.value = '';
   state.folderFilter = 'all';
+  state.favoritesOnly = false;
   renderFolders();
   renderGrid();
   const index = state.filtered.findIndex(photo => photo.path === state.lastPath);
