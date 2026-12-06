@@ -55,6 +55,10 @@ let playerReturnSearch = '';
 let playbackPaths = null;
 let playNextPaths = [];
 let playbackSource = null;
+// When a one-off song from another playlist is queued, this remembers the
+// playlist song it interrupted so playback resumes from the right place.
+let playbackResumePath = '';
+let playbackResumeActive = false;
 let queueReturnToPlayer = false;
 let searchMetadataSource = null;
 let searchMetadataTask = null;
@@ -210,6 +214,8 @@ function sourceTrackPaths() {
 }
 function setPlaybackPaths(paths, firstPath = tracks[currentIndex]?.path) {
   playNextPaths = [];
+  playbackResumePath = '';
+  playbackResumeActive = false;
   const available = [...new Set(paths)].filter(path => tracks.some(track => track.path === path));
   if (shuffle && available.length > 1) {
     for (let i = available.length - 1; i > 0; i--) {
@@ -241,45 +247,37 @@ function syncPlaybackQueueFromPlaylist(playlist) {
     kept.splice(insertAt, 0, path);
   }
   const currentPath = tracks[currentIndex]?.path;
-  // A song removed from the playlist keeps playing, so keep it at the front.
-  if (currentPath && !availableSet.has(currentPath) && !kept.includes(currentPath)) kept.unshift(currentPath);
+  // A context song removed from the playlist keeps playing, so keep it at the
+  // front. A one-off from another playlist resumes separately instead.
+  if (currentPath && !playbackResumeActive && !availableSet.has(currentPath) && !kept.includes(currentPath)) kept.unshift(currentPath);
+  if (playbackResumePath && !availableSet.has(playbackResumePath)) { playbackResumePath = ''; playbackResumeActive = false; }
   playbackPaths = [...new Set(kept)];
 }
-// Spotify-style autoplay: when the selected list runs out, continue with songs
-// from the library that the recommender thinks fit the current one. Anything
-// already in the active queue is skipped.
-function continuationTrackPaths(limit = 20, exclude = new Set()) {
-  if (!tracks.length || currentIndex < 0) return [];
-  const available = new Set(tracks.map(track => track.path));
-  const seen = new Set(exclude);
-  const result = [];
-  for (const path of recommender.recommend(currentIndex)) {
-    if (result.length >= limit) break;
-    if (!available.has(path) || seen.has(path)) continue;
-    seen.add(path);
-    result.push(path);
+// Position in the active list to continue from. Normally that is the current
+// song; while a one-off from another playlist plays, it is the song it
+// interrupted, so the playlist queue continues where it left off.
+function playbackAnchorIndex(sequence) {
+  if (playbackResumeActive && playbackResumePath) {
+    const resumePosition = sequence.indexOf(playbackResumePath);
+    if (resumePosition >= 0) return resumePosition;
   }
-  return result;
-}
-function extendPlaybackQueue() {
   const currentPath = tracks[currentIndex]?.path;
-  const sequence = (playbackPaths?.length ? playbackPaths : sourceTrackPaths()).filter(path => tracks.some(track => track.path === path));
-  const exclude = new Set([...sequence, ...playNextPaths]);
-  if (currentPath) exclude.add(currentPath);
-  const extra = continuationTrackPaths(20, exclude);
-  if (!extra.length) return false;
-  playbackPaths = [...sequence, ...extra];
-  return true;
+  return currentPath ? sequence.indexOf(currentPath) : -1;
 }
-// A one-song playlist (or the last song of any list) otherwise leaves nothing
-// after the current track, so Next/Previous would just restart it. Top up the
-// queue with autoplay picks, the way Spotify keeps playing after a context ends.
-function ensurePlaybackContinuation() {
-  if (repeatMode === 'all' || !tracks.length || currentIndex < 0) return false;
-  const sequence = (playbackPaths?.length ? playbackPaths : sourceTrackPaths()).filter(path => tracks.some(track => track.path === path));
-  const currentPosition = sequence.indexOf(tracks[currentIndex].path);
-  if (currentPosition < 0 || currentPosition < sequence.length - 1) return false;
-  return extendPlaybackQueue();
+// Rebuild the queue from the selected playlist while keeping one-off additions
+// and the resume point intact (used by shuffle/repeat toggles).
+function refreshPlaybackContext() {
+  const queued = playNextPaths;
+  const resumePath = playbackResumePath;
+  const resumeActive = playbackResumeActive;
+  // A shuffled playlist should continue from the song the one-off interrupted.
+  const firstPath = resumeActive && resumePath ? resumePath : tracks[currentIndex]?.path;
+  setPlaybackPaths(sourceTrackPaths(), firstPath);
+  if (resumeActive && resumePath && playbackPaths?.includes(resumePath)) {
+    playbackResumePath = resumePath;
+    playbackResumeActive = true;
+  }
+  playNextPaths = queued.filter(path => tracks.some(track => track.path === path));
 }
 // Remember which list the current song is playing from (a playlist, favorites,
 // Made for You or the whole library) so reopening the app resumes that context
@@ -556,7 +554,7 @@ async function deleteCurrentPlaylist() {
   if (!playlist) return;
   closePlaylistMenu();
   if (!await confirmInApp(`Remove “${playlist.name}”? The song files will stay in your library.`)) return;
-  if (playbackSource?.type === 'playlist' && playbackSource.id === playlist.id) { playbackSource = { type: 'all' }; playbackPaths = null; savePlaybackSource(); }
+  if (playbackSource?.type === 'playlist' && playbackSource.id === playlist.id) { playbackSource = { type: 'all' }; playbackPaths = null; playbackResumePath = ''; playbackResumeActive = false; savePlaybackSource(); }
   playlists = playlists.filter(item => item.id !== playlist.id);
   savePlaylists();
   updatePlaybackHeader();
@@ -737,7 +735,6 @@ function removeTrackFromPlaylist(path) {
   playlist.tracks = playlist.tracks.filter(item => item !== path);
   if (playbackSource?.type === 'playlist' && playbackSource.id === playlist.id) {
     syncPlaybackQueueFromPlaylist(playlist);
-    ensurePlaybackContinuation();
   }
   savePlaylists(); updatePlaybackHeader(); renderPlaylists(); renderQueue(); showToast(`Removed from ${playlist.name}`);
 }
@@ -939,8 +936,8 @@ function renderQueue() {
     const currentPath = tracks[currentIndex]?.path;
     const queuedPathList = playNextPaths.filter(path => path !== currentPath && tracks.some(track => track.path === path));
     const sequence = (playbackPaths || tracks.map(track => track.path)).filter(path => tracks.some(track => track.path === path));
-    const currentPosition = currentPath ? sequence.indexOf(currentPath) : -1;
-    const upcomingPaths = currentPosition >= 0 ? sequence.slice(currentPosition + 1) : [];
+    const anchor = playbackAnchorIndex(sequence);
+    const upcomingPaths = anchor >= 0 ? sequence.slice(anchor + 1) : [];
     const orderedPaths = [...(currentPath ? [currentPath] : []), ...queuedPathList, ...upcomingPaths];
     const seenPaths = new Set();
     visibleTracks = orderedPaths.filter(path => {
@@ -1015,10 +1012,11 @@ function renderQueue() {
       if (suppressRowClick) { suppressRowClick = false; return; }
       const samePlaybackQueue = homeView === 'queue' ? Boolean(playbackPaths?.length) : queueReturnToPlayer && ((playlist && playbackSource?.type === 'playlist' && playbackSource.id === playlist.id) || (!playlist && homeView === 'favorites' && playbackSource?.type === 'favorites') || (!playlist && homeView === 'recommendations' && playbackSource?.type === 'recommendations') || (!playlist && homeView === 'all' && playbackSource?.type === 'all'));
       if (homeView !== 'queue') playbackSource = playlist ? { type: 'playlist', id: playlist.id } : homeView === 'favorites' ? { type: 'favorites' } : homeView === 'recommendations' ? { type: 'recommendations' } : { type: 'all' };
+      const queuedOneOff = homeView === 'queue' && playNextPaths.includes(track.path);
       if (homeView === 'queue') playNextPaths = playNextPaths.filter(path => path !== track.path);
       const paths = playlist ? playlist.tracks : ['favorites', 'recommendations'].includes(homeView) ? visibleTracks.map(item => item.path) : tracks.map(item => item.path);
       if (!samePlaybackQueue) setPlaybackPaths(paths, track.path);
-      renderQueue(); playTrack(Number(row.dataset.index));
+      renderQueue(); playTrack(Number(row.dataset.index), true, queuedOneOff);
     };
     play.addEventListener('click', () => { showPlayer(); playFromList(); });
     playButton.addEventListener('click', playFromList);
@@ -1037,9 +1035,9 @@ function renderQueue() {
         if (from < 0 || to < 0 || from === to) return;
         visible.splice(to, 0, visible.splice(from, 1)[0]);
         const sequence = (playbackPaths || tracks.map(item => item.path)).filter(path => tracks.some(item => item.path === path));
-        const currentPosition = currentPath ? sequence.indexOf(currentPath) : -1;
-        if (currentPosition >= 0) {
-          playbackPaths = [...sequence.slice(0, currentPosition), currentPath, ...visible.filter(path => path !== currentPath)];
+        const anchor = playbackAnchorIndex(sequence);
+        if (anchor >= 0) {
+          playbackPaths = [...new Set([...sequence.slice(0, anchor + 1), ...visible.filter(path => path !== currentPath)])];
         } else {
           playbackPaths = visible;
         }
@@ -1057,8 +1055,11 @@ function renderQueue() {
         target.tracks.splice(from, 1); target.tracks.splice(to, 0, draggedPath);
         savePlaylists(); renderPlaylists();
         if (playbackSource?.type === 'playlist' && playbackSource.id === target.id) {
+          const resumePath = playbackResumePath;
+          const resumeActive = playbackResumeActive;
           setPlaybackPaths(target.tracks);
-          ensurePlaybackContinuation();
+          playbackResumePath = resumePath;
+          playbackResumeActive = resumeActive;
         }
         renderQueue();
         showToast(`Moved in ${target.name}`, 1200);
@@ -1089,9 +1090,9 @@ function upcomingQueuePaths() {
   if (!current) return [];
   const known = new Set(tracks.map(track => track.path));
   const sequence = (playbackPaths?.length ? playbackPaths : tracks.map(track => track.path)).filter(path => known.has(path));
-  const currentPosition = sequence.indexOf(current.path);
-  let upcoming = currentPosition >= 0 ? sequence.slice(currentPosition + 1) : sequence;
-  if (repeatMode === 'all' && currentPosition > 0) upcoming = [...upcoming, ...sequence.slice(0, currentPosition)];
+  const anchor = playbackAnchorIndex(sequence);
+  let upcoming = anchor >= 0 ? sequence.slice(anchor + 1) : sequence;
+  if (repeatMode === 'all' && anchor > 0) upcoming = [...upcoming, ...sequence.slice(0, anchor)];
   const queued = playNextPaths.filter(path => path !== current.path && known.has(path));
   return [...new Set([...queued, ...upcoming])].filter(path => path !== current.path);
 }
@@ -1184,8 +1185,9 @@ function renderMiniQueue() {
     const playFromMini = () => {
       if (suppressRowClick) { suppressRowClick = false; return; }
       if (isCurrent) { closeMiniQueue(true); return; }
+      const queuedOneOff = playNextPaths.includes(track.path);
       playNextPaths = playNextPaths.filter(path => path !== track.path);
-      void playTrack(index);
+      void playTrack(index, true, queuedOneOff);
       closeMiniQueue();
     };
     play.addEventListener('click', playFromMini);
@@ -1300,6 +1302,8 @@ async function selectFolder() {
     currentIndex = -1;
     playbackPaths = null;
     playbackSource = null;
+    playbackResumePath = '';
+    playbackResumeActive = false;
     savePlaybackSource();
     audio.pause(); audio.removeAttribute('src'); audio.load(); setPlaying(false);
     ui.trackTitle.textContent = tracks.length ? 'Choose a song' : 'No music found';
@@ -1322,7 +1326,7 @@ function resetArtwork() {
   ui.artwork.querySelector('.cover-glyph').textContent = '?';
   updateNowPlaying();
 }
-async function playTrack(index, autoplay = true) {
+async function playTrack(index, autoplay = true, oneOff = false) {
   if (!tracks.length) { showToast('Choose a music folder first'); return; }
   const nextPath = tracks[(index + tracks.length) % tracks.length]?.path;
   if (nextPath && recommender.isTracking(nextPath) === false) recommender.finish(false, true, audio.duration);
@@ -1330,9 +1334,19 @@ async function playTrack(index, autoplay = true) {
   savePlaybackSource();
   if (!playbackPaths && shuffle) setPlaybackPaths(sourceTrackPaths(), tracks[(index + tracks.length) % tracks.length]?.path);
   savePlaybackPosition(true);
+  // A one-off from a playlist keeps that playlist as the queue; remember the
+  // song it interrupted so playback resumes there afterward.
+  if (oneOff && !playbackResumeActive) {
+    const previousPath = tracks[currentIndex]?.path;
+    const contextPaths = playbackPaths?.length ? playbackPaths : sourceTrackPaths();
+    if (previousPath && contextPaths.includes(previousPath)) {
+      playbackResumePath = previousPath;
+      playbackResumeActive = true;
+    }
+  }
   currentIndex = (index + tracks.length) % tracks.length;
-  ensurePlaybackContinuation();
   const track = tracks[currentIndex];
+  if (!oneOff && playbackPaths?.includes(track.path)) playbackResumeActive = false;
   localStorage.setItem('lastPlayedTrack', track.path);
   if (pendingResume?.path.toLocaleLowerCase() !== track.path.toLocaleLowerCase()) {
     pendingResume = null;
@@ -1474,14 +1488,25 @@ function moveTrack(direction) {
     const nextPath = playNextPaths.find(path => tracks.some(track => track.path === path));
     if (nextPath) {
       playNextPaths = playNextPaths.filter(path => path !== nextPath);
-      return playTrack(tracks.findIndex(track => track.path === nextPath));
+      return playTrack(tracks.findIndex(track => track.path === nextPath), true, true);
     }
   }
-  if (!playbackPaths) setPlaybackPaths(sourceTrackPaths());
+  if (!playbackPaths) {
+    const resumePath = playbackResumePath;
+    const resumeActive = playbackResumeActive;
+    setPlaybackPaths(sourceTrackPaths());
+    playbackResumePath = resumePath;
+    playbackResumeActive = resumeActive;
+  }
   const sequence = playbackPaths?.filter(path => tracks.some(track => track.path === path)) || tracks.map(track => track.path);
-  const current = sequence.indexOf(tracks[currentIndex].path);
-  if (current < 0) return playTrack(0);
-  return playTrack(tracks.findIndex(track => track.path === sequence[(current + direction + sequence.length) % sequence.length]));
+  const anchor = playbackAnchorIndex(sequence);
+  if (anchor < 0) return playTrack(0);
+  // Back from a one-off returns to the song it interrupted; forward continues
+  // with the next song of the playlist.
+  const nextPosition = direction < 0 && playbackResumeActive ? anchor : (anchor + direction + sequence.length) % sequence.length;
+  const nextPath = sequence[nextPosition];
+  playbackResumeActive = false;
+  return playTrack(tracks.findIndex(track => track.path === nextPath));
 }
 
 function queuePlayNext(index, row = null) {
@@ -1501,6 +1526,7 @@ function queuePlayNext(index, row = null) {
 }
 function removeTrackFromQueue(path, fromQueueView = homeView === 'queue', row = null) {
   playNextPaths = playNextPaths.filter(item => item !== path);
+  if (playbackResumePath === path) playbackResumePath = '';
   if (fromQueueView) {
     // When no explicit playback queue exists yet, the visible queue is the
     // library order. Materialise it so a removed song does not reappear.
@@ -1786,12 +1812,9 @@ function handleTrackEnded() {
   }
   if (playNextPaths.length) { moveTrack(1); return; }
   const sequence = (playbackPaths || sourceTrackPaths()).filter(filePath => tracks.some(track => track.path === filePath));
-  const current = sequence.indexOf(tracks[currentIndex]?.path);
-  if (current >= 0 && current < sequence.length - 1) { moveTrack(1); return; }
+  const anchor = playbackAnchorIndex(sequence);
+  if (anchor >= 0 && anchor < sequence.length - 1) { moveTrack(1); return; }
   if (repeatMode === 'all' && sequence.length) { moveTrack(1); return; }
-  // Suggestions may only become available once metadata has been indexed, so
-  // retry autoplay at the end of the list before giving up.
-  if (extendPlaybackQueue()) { moveTrack(1); return; }
   setPlaying(false);
   audio.currentTime = 0;
 }
@@ -1898,12 +1921,9 @@ ui.addPlaylistForm.addEventListener('submit', event => {
     }
   }
   // The active playlist may have gained or lost songs; keep its playback queue
-  // (and autoplay tail) in step without interrupting the current song.
+  // in step without interrupting the current song.
   const activePlaylist = playbackSource?.type === 'playlist' ? playlists.find(playlist => playlist.id === playbackSource.id) : null;
-  if (activePlaylist) {
-    syncPlaybackQueueFromPlaylist(activePlaylist);
-    ensurePlaybackContinuation();
-  }
+  if (activePlaylist) syncPlaybackQueueFromPlaylist(activePlaylist);
   if (added.length || removed.length) {
     if (trackToPromote && addedIds.length) {
       const addedSet = new Set(addedIds);
@@ -2123,8 +2143,7 @@ ui.shuffleOption.addEventListener('click', () => {
   if (shuffle) repeatMode = 'off';
   localStorage.setItem('shuffle', String(shuffle));
   localStorage.setItem('repeatMode', repeatMode);
-  if (playbackSource) setPlaybackPaths(sourceTrackPaths(), tracks[currentIndex]?.path);
-  ensurePlaybackContinuation();
+  if (playbackSource) refreshPlaybackContext();
   renderQueue();
   showToast(shuffle ? 'Shuffle is on' : 'Shuffle is off');
   updatePlaybackOptions();
@@ -2137,8 +2156,8 @@ ui.repeatOptions.forEach(option => option.addEventListener('click', () => {
   shuffle = false;
   localStorage.setItem('shuffle', 'false');
   localStorage.setItem('repeatMode', repeatMode);
-  if (wasShuffle && playbackSource) setPlaybackPaths(sourceTrackPaths(), tracks[currentIndex]?.path);
-  if (wasShuffle) { ensurePlaybackContinuation(); renderQueue(); }
+  if (wasShuffle && playbackSource) refreshPlaybackContext();
+  if (wasShuffle) renderQueue();
   updatePlaybackOptions();
   if (restartEndedTrack && currentIndex >= 0) void playTrack(currentIndex);
   showToast(repeatMode === 'all' ? 'Repeat all is on' : repeatMode === 'one' ? 'Repeat one is on' : 'Repeat is off');
