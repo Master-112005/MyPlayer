@@ -80,6 +80,11 @@ contextBridge.exposeInMainWorld('player', {
     ipcRenderer.on('video-open', listener);
     return () => ipcRenderer.removeListener('video-open', listener);
   },
+  onVideoWindowShown: callback => {
+    const listener = () => callback();
+    ipcRenderer.on('video-window-shown', listener);
+    return () => ipcRenderer.removeListener('video-window-shown', listener);
+  },
   setAppMode: mode => ipcRenderer.invoke('set-app-mode', mode),
   getMiniMode: () => ipcRenderer.invoke('get-mini-mode'),
   setMiniMode: mini => ipcRenderer.invoke('set-mini-mode', mini),

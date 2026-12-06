@@ -567,7 +567,12 @@ function createVideoWindow(filePath, title) {
       pendingVideos.delete(window);
     }
   });
-  window.once('ready-to-show', () => window.show());
+  window.once('ready-to-show', () => {
+    if (window.isDestroyed()) return;
+    window.show();
+    // Start the renderer's opening fade only once the window is visible.
+    window.webContents.send('video-window-shown');
+  });
   window.once('closed', () => {
     if (videoWindow === window) videoWindow = null;
     videoWindowRestoreBounds = null;

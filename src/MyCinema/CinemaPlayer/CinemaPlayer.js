@@ -6,6 +6,7 @@ const $ = id => document.getElementById(id);
 const video = $('video');
 const params = new URLSearchParams(location.search);
 const controls = [...document.querySelectorAll('.auto-hide')];
+let revealed = false;
 let hideTimer;
 let leaveTimer;
 let keyboardStatusTimer;
@@ -41,6 +42,52 @@ let subtitleSettings = (() => {
     };
   } catch { return { position: 'bottom', size: '1' }; }
 })();
+
+// The window is shown by the main process only after the first paint, so the
+// opening fade starts on that signal instead of at page load (where it would
+// already be over by the time the window appears).
+function revealPlayer() {
+  if (revealed) return;
+  revealed = true;
+  const player = $('player');
+  requestAnimationFrame(() => requestAnimationFrame(() => player.classList.add('is-revealed')));
+}
+window.player.onVideoWindowShown?.(revealPlayer);
+// Safety net if the show signal is ever missed: never leave the player hidden.
+setTimeout(revealPlayer, 600);
+
+function fadePlayerOut() {
+  const player = $('player');
+  player.classList.add('is-closing');
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve();
+  return new Promise(resolve => {
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      player.removeEventListener('transitionend', onEnd);
+      clearTimeout(timer);
+      resolve();
+    };
+    const onEnd = event => {
+      if (event.target === player && event.propertyName === 'opacity') done();
+    };
+    player.addEventListener('transitionend', onEnd);
+    const timer = setTimeout(done, 340);
+  });
+}
+
+async function closePlayer() {
+  if (closing) return;
+  closing = true;
+  // Never let a slow progress read stall the exit animation.
+  const saved = Promise.race([
+    saveCurrentPosition(),
+    new Promise(resolve => setTimeout(resolve, 500))
+  ]);
+  await Promise.all([saved, fadePlayerOut()]);
+  window.player.close();
+}
 
 async function applySubtitleSettings() {
   updateSubtitleSettingOptions();
@@ -478,7 +525,7 @@ $('player').addEventListener('dblclick', event => {
   if (event.target.closest('button,input,label,.track-menu')) return;
   setFullscreen(!fullscreen);
 });
-$('close').addEventListener('click', async () => { await saveCurrentPosition(); window.player.close(); });
+$('close').addEventListener('click', () => { void closePlayer(); });
 window.addEventListener('beforeunload', () => {
   void saveCurrentPosition();
   closing = true;
