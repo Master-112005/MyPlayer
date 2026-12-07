@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const ui = {
   searchButton: $('searchButton'), searchInput: $('searchInput'), modeToggle: $('modeToggle'), minimizeButton: $('minimizeButton'), closeButton: $('closeButton'), miniMuteButton: $('miniMuteButton'), playerBackButton: $('playerBackButton'),
   playButton: $('playButton'), previousButton: $('previousButton'), nextButton: $('nextButton'),
-  playbackOptions: document.querySelector('.playback-options'), playbackOptionsButton: $('playbackOptionsButton'), miniPlaybackOptionsButton: $('miniPlaybackOptionsButton'), playbackOptionsMenu: $('playbackOptionsMenu'), shuffleOption: $('shuffleOption'), repeatOptions: [...document.querySelectorAll('[data-repeat-mode]')], queueButton: $('queueButton'), queueCount: $('queueCount'), homeButton: $('homeButton'), refreshLibraryButton: $('refreshLibraryButton'),
+  playbackOptions: document.querySelector('.playback-options'), playbackOptionsButton: $('playbackOptionsButton'), miniPlaybackOptionsButton: $('miniPlaybackOptionsButton'), playbackOptionsMenu: $('playbackOptionsMenu'), shuffleOption: $('shuffleOption'), repeatOptions: [...document.querySelectorAll('[data-repeat-mode]')], queueButton: $('queueButton'), homeButton: $('homeButton'), refreshLibraryButton: $('refreshLibraryButton'),
   favoriteButton: $('favoriteButton'), miniFavoriteButton: $('miniFavoriteButton'), playerAddPlaylistButton: $('playerAddPlaylistButton'), seekBar: $('seekBar'), volumeBar: $('volumeBar'), volumeMuteButton: $('volumeMuteButton'),
   volumeValue: $('volumeValue'), currentTime: $('currentTime'), duration: $('duration'),
   trackTitle: $('trackTitle'), trackArtist: $('trackArtist'), trackCount: $('trackCount'), libraryLabel: $('libraryLabel'),
@@ -13,7 +13,7 @@ const ui = {
   allSongsCard: $('allSongsCard'), favoritesCard: $('favoritesCard'), playlistDialog: $('playlistDialog'), playlistForm: $('playlistForm'), miniEdgeColorToggle: $('miniEdgeColorToggle'), settingsColorToggle: $('settingsColorToggle'), settingsColorOptions: $('settingsColorOptions'), playlistMenuWrap: $('playlistMenuWrap'), playlistMenuButton: $('playlistMenuButton'), playlistMenu: $('playlistMenu'), playlistCoverGrid: $('playlistCoverGrid'), playlistMenuName: $('playlistMenuName'), playlistMenuSave: $('playlistMenuSave'), playlistMenuDelete: $('playlistMenuDelete'), recommendationsToggle: $('recommendationsToggle'),
   playlistName: $('playlistName'), cancelPlaylist: $('cancelPlaylist'), addPlaylistDialog: $('addPlaylistDialog'), addPlaylistForm: $('addPlaylistForm'), playlistChoices: $('playlistChoices'), cancelAddPlaylist: $('cancelAddPlaylist'), confirmationDialog: $('confirmationDialog'), confirmationTitle: $('confirmationTitle'), confirmationMessage: $('confirmationMessage'), nowPlayingPlay: $('nowPlayingPlay'),
   nowPlayingBar: $('nowPlayingBar'), nowPlayingTitle: $('nowPlayingTitle'), nowPlayingArtist: $('nowPlayingArtist'), nowPlayingArt: $('nowPlayingArt'),
-  miniQueueButton: $('miniQueueButton'), miniQueuePanel: $('miniQueue'), miniQueueList: $('miniQueueList'), miniQueueClose: $('miniQueueClose'), miniQueueCount: $('miniQueueCount')
+  miniQueueButton: $('miniQueueButton'), miniQueuePanel: $('miniQueue'), miniQueueList: $('miniQueueList'), miniQueueClose: $('miniQueueClose')
 };
 let tracks = [];
 let folder = localStorage.getItem('musicFolder') || '';
@@ -1046,7 +1046,7 @@ function renderQueue() {
           playbackPaths = visible;
         }
         playNextPaths = [];
-        renderQueue(); updateQueueBadge();
+        renderQueue(); updateQueueStatus();
         suppressRowClick = true; setTimeout(() => { suppressRowClick = false; }, 500);
         return;
       }
@@ -1083,7 +1083,7 @@ function renderQueue() {
     ui.queueList.append(row);
   });
   if (!shown) { const empty = document.createElement('div'); empty.className = 'queue-empty'; empty.textContent = queueView ? 'Nothing in the queue. Hover a song and swipe right to play it next.' : homeView === 'search' && !queryClauses.length ? 'Search by song, artist, album, or lyrics' : homeView === 'search' && searchIndexing ? 'Checking song details…' : homeView === 'recommendations' && recommendationIndexing ? 'Learning your music taste…' : queryClauses.length ? 'No matching songs' : homeView === 'favorites' ? 'Your favorite songs will appear here' : homeView === 'recommendations' ? 'Play and favorite songs to personalize your recommendations.' : !tracks.length ? 'Choose a folder to add songs' : playlist ? 'This playlist is empty. Add songs from All Songs.' : 'Choose a folder to add songs'; ui.queueList.append(empty); }
-  updateQueueBadge();
+  updateQueueStatus();
   if (previousScrollTop && ui.queueList.scrollTop !== previousScrollTop) ui.queueList.scrollTop = previousScrollTop;
 }
 // Everything that plays after the current song, in order: manually queued
@@ -1100,12 +1100,10 @@ function upcomingQueuePaths() {
   const queued = playNextPaths.filter(path => path !== current.path && known.has(path));
   return [...new Set([...queued, ...upcoming])].filter(path => path !== current.path);
 }
-function updateQueueBadge() {
+function updateQueueStatus() {
   const upcoming = upcomingQueuePaths().length;
-  ui.queueButton.title = upcoming ? `Queue · ${upcoming} next` : 'Queue';
-  ui.queueButton.setAttribute('aria-label', upcoming ? `Show queue, ${upcoming} songs playing next` : 'Show queue');
-  ui.queueCount.hidden = !upcoming;
-  ui.queueCount.textContent = upcoming > 99 ? '99+' : String(upcoming);
+  ui.queueButton.title = 'Queue';
+  ui.queueButton.setAttribute('aria-label', 'Show queue');
   ui.miniQueueButton.classList.toggle('has-up-next', Boolean(upcoming));
   if (miniQueueOpen) renderMiniQueue();
 }
@@ -1119,8 +1117,6 @@ function renderMiniQueue() {
   const previousScrollTop = ui.miniQueueList.scrollTop;
   const items = miniQueueSequence();
   const currentPath = tracks[currentIndex]?.path;
-  const upcomingCount = items.filter(track => track.path !== currentPath).length;
-  ui.miniQueueCount.textContent = upcomingCount ? `${upcomingCount} ${upcomingCount === 1 ? 'SONG' : 'SONGS'}` : 'NOTHING QUEUED';
   miniQueueArtworkObserver.disconnect();
   ui.miniQueueList.replaceChildren();
   items.forEach(track => {
@@ -1546,7 +1542,7 @@ function queuePlayNext(index, row = null) {
   }
   playNextPaths = [track.path, ...playNextPaths.filter(path => path !== track.path)];
   if (row) { row.classList.add('queued-next'); row.dataset.canRemove = '1'; }
-  updateQueueBadge();
+  updateQueueStatus();
   showToast(`Playing next: ${track.title || track.filename.replace(/\.[^.]+$/, '')}`, 1400);
   return true;
 }
@@ -1563,7 +1559,7 @@ function removeTrackFromQueue(path, fromQueueView = homeView === 'queue', row = 
     row.classList.remove('queued-next');
     row.dataset.canRemove = fromQueueView || playNextPaths.includes(path) ? '1' : '0';
   }
-  updateQueueBadge();
+  updateQueueStatus();
   if (fromQueueView && row?.isConnected) row.remove();
   if (fromQueueView && !ui.queueList.querySelector('.queue-item')) renderQueue();
   showToast('Removed from queue', 1400);

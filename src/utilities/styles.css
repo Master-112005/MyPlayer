@@ -464,12 +464,6 @@ dialog::backdrop{border-radius:27px;clip-path:inset(0 round 27px);-webkit-clip-p
 
 .queue-panel:not(.open) .home-notes span{animation-play-state:paused}
 
-#queueButton{position:relative}
-.queue-count{position:absolute;top:-3px;right:-3px;min-width:14px;height:14px;display:grid;place-items:center;padding:0 3px;border:1px solid rgba(0,0,0,.4);border-radius:999px;background:#f1f1f1;color:#151515;font-size:8px;font-weight:750;line-height:1;letter-spacing:0;box-shadow:0 2px 6px rgba(0,0,0,.35);pointer-events:none}
-.queue-count[hidden]{display:none}
-.mini-mode .queue-count{display:none}
-
-
 .queue-list{touch-action:pan-y;overflow-x:hidden;overscroll-behavior-x:none}
 .queue-item{overscroll-behavior-x:contain;background:transparent;transition:background .18s ease,border-color .18s ease,box-shadow .18s ease}
 .queue-item-content{will-change:transform;backface-visibility:hidden;transition:transform .2s cubic-bezier(.22,1,.36,1)}
@@ -653,8 +647,7 @@ dialog::backdrop{border-radius:27px;clip-path:inset(0 round 27px);-webkit-clip-p
 .mini-mode .mini-queue{position:absolute;z-index:6;inset:0;display:flex;flex-direction:column;padding:7px 10px 5px;border-radius:inherit;background:linear-gradient(150deg,rgba(40,40,40,.99),rgba(16,16,16,.995));-webkit-app-region:no-drag;--mini-queue-progress:0;box-shadow:0 calc(-14px * var(--mini-queue-progress)) calc(30px * var(--mini-queue-progress)) rgba(0,0,0,.45);transform:translate3d(0,calc(100% - var(--mini-queue-progress) * 100%),0);will-change:transform;pointer-events:none;transition:--mini-queue-progress .18s cubic-bezier(.22,1,.36,1)}
 .mini-mode .mini-queue.open{pointer-events:auto}
 .mini-queue-head{display:flex;align-items:center;gap:7px;flex:none;height:21px;padding:0 1px 0 2px}
-.mini-queue-head .queue-kicker{font-size:7px;letter-spacing:1.1px;color:rgba(255,255,255,.52)}
-.mini-queue-count{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:rgba(255,255,255,.36);font-size:7px;font-weight:650;letter-spacing:.9px}
+.mini-queue-head .queue-kicker{flex:1;font-size:7px;letter-spacing:1.1px;color:rgba(255,255,255,.52)}
 .mini-queue-close{width:21px;height:21px;flex:none;display:grid;place-items:center;padding:0;border:1px solid rgba(255,255,255,.16);border-radius:50%;background:rgba(255,255,255,.07);color:rgba(255,255,255,.8);cursor:pointer;transition:background .18s ease,border-color .18s ease,transform .16s ease}
 .mini-queue-close:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.3)}
 .mini-queue-close:active{transform:scale(.9)}
