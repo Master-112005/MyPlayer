@@ -22,7 +22,7 @@ let pendingResume = null;
 let lastPositionSavedAt = 0;
 let sortMode = ['title', 'date-added'].includes(localStorage.getItem('musicSortMode')) ? localStorage.getItem('musicSortMode') : 'manual';
 let shuffle = localStorage.getItem('shuffle') === 'true';
-let repeatMode = ['all', 'one'].includes(localStorage.getItem('repeatMode')) ? localStorage.getItem('repeatMode') : 'off';
+let repeatMode = ['all', 'one'].includes(localStorage.getItem('repeatMode')) ? localStorage.getItem('repeatMode') : 'all';
 // Older saved state could enable Shuffle and Repeat at the same time. Keep
 // Shuffle when restoring that state, and make the three modes exclusive.
 if (shuffle && repeatMode !== 'off') {
