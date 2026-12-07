@@ -206,11 +206,21 @@ function setSeekValue(value) {
   ui.seekBar.setAttribute('aria-valuenow', String(clamped));
   paintRange(ui.seekBar, clamped / 10);
 }
+// The order songs appear in the current view. With Shuffle off this is also
+// the order they play in, so sorting a playlist sorts its queue too.
+function applySortOrder(list) {
+  if (sortMode === 'title') return [...list].sort((a, b) => (a.title || a.filename.replace(/\.[^.]+$/, '')).localeCompare(b.title || b.filename.replace(/\.[^.]+$/, ''), undefined, { numeric: true, sensitivity: 'base' }));
+  if (sortMode === 'date-added') return [...list].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0) || a.filename.localeCompare(b.filename, undefined, { numeric: true, sensitivity: 'base' }));
+  return list;
+}
 function sourceTrackPaths() {
-  if (playbackSource?.type === 'playlist') return playlists.find(item => item.id === playbackSource.id)?.tracks || [];
-  if (playbackSource?.type === 'favorites') return tracks.filter(track => favorites.has(track.path)).map(track => track.path);
+  if (playbackSource?.type === 'playlist') {
+    const playlistTracks = playlists.find(item => item.id === playbackSource.id)?.tracks || [];
+    return applySortOrder(playlistTracks.map(path => tracks.find(track => track.path === path)).filter(Boolean)).map(track => track.path);
+  }
+  if (playbackSource?.type === 'favorites') return applySortOrder(tracks.filter(track => favorites.has(track.path))).map(track => track.path);
   if (playbackSource?.type === 'recommendations') return playbackPaths || recommender.recommend(currentIndex);
-  return tracks.map(track => track.path);
+  return applySortOrder(tracks).map(track => track.path);
 }
 function setPlaybackPaths(paths, firstPath = tracks[currentIndex]?.path) {
   playNextPaths = [];
@@ -930,7 +940,6 @@ function renderQueue() {
   ui.queueList.replaceChildren();
   const playlist = homeView === 'playlist' ? playlists.find(item => item.id === selectedPlaylistId) : null;
   let visibleTracks = playlist ? playlist.tracks.map(path => tracks.find(track => track.path === path)).filter(Boolean) : homeView === 'favorites' ? tracks.filter(track => favorites.has(track.path)) : homeView === 'recommendations' ? recommender.recommend(currentIndex).map(path => tracks.find(track => track.path === path)).filter(Boolean) : tracks;
-  const activePlaybackQueue = queueReturnToPlayer && playbackPaths?.length && ((homeView === 'playlist' && playbackSource?.type === 'playlist' && playbackSource.id === playlist?.id) || (homeView === 'favorites' && playbackSource?.type === 'favorites') || (homeView === 'recommendations' && playbackSource?.type === 'recommendations') || (homeView === 'all' && playbackSource?.type === 'all'));
   const queueView = homeView === 'queue';
   if (queueView) {
     const currentPath = tracks[currentIndex]?.path;
@@ -945,18 +954,10 @@ function renderQueue() {
       seenPaths.add(path);
       return true;
     }).map(path => tracks.find(track => track.path === path)).filter(Boolean);
-  } else if (activePlaybackQueue) {
-    const currentPath = tracks[currentIndex]?.path;
-    const currentPosition = playbackPaths.indexOf(currentPath);
-    const queuedPaths = playNextPaths.filter(path => path !== currentPath && tracks.some(track => track.path === path));
-    const followingPaths = currentPosition < 0 ? playbackPaths : [...playbackPaths.slice(currentPosition), ...playbackPaths.slice(0, currentPosition)];
-    const orderedPaths = [...queuedPaths, ...followingPaths];
-    const order = new Map(orderedPaths.map((path, position) => [path, position]));
-    visibleTracks = [...visibleTracks].sort((a, b) => (order.get(a.path) ?? Infinity) - (order.get(b.path) ?? Infinity));
-  } else if (!['search', 'recommendations'].includes(homeView) && sortMode === 'title') {
-    visibleTracks = [...visibleTracks].sort((a, b) => (a.title || a.filename.replace(/\.[^.]+$/, '')).localeCompare(b.title || b.filename.replace(/\.[^.]+$/, ''), undefined, { numeric: true, sensitivity: 'base' }));
-  } else if (!['search', 'recommendations'].includes(homeView) && sortMode === 'date-added') {
-    visibleTracks = [...visibleTracks].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0) || a.filename.localeCompare(b.filename, undefined, { numeric: true, sensitivity: 'base' }));
+  } else if (!['search', 'recommendations'].includes(homeView)) {
+    // Playlists and the library always show their own arrangement; the playing
+    // queue lives in the player and never reorders the list they came from.
+    visibleTracks = applySortOrder(visibleTracks);
   }
   const queryClauses = parseMusicSearch(ui.searchInput.value);
   const matches = homeView === 'search' && !queryClauses.length ? [] : visibleTracks.map((track, position) => ({ track, index: tracks.indexOf(track), position, score: scoreTrackSearch(track, queryClauses) })).filter(item => Number.isFinite(item.score));
@@ -1010,12 +1011,15 @@ function renderQueue() {
     rowContent.append(favorite);
     const playFromList = () => {
       if (suppressRowClick) { suppressRowClick = false; return; }
-      const samePlaybackQueue = homeView === 'queue' ? Boolean(playbackPaths?.length) : queueReturnToPlayer && ((playlist && playbackSource?.type === 'playlist' && playbackSource.id === playlist.id) || (!playlist && homeView === 'favorites' && playbackSource?.type === 'favorites') || (!playlist && homeView === 'recommendations' && playbackSource?.type === 'recommendations') || (!playlist && homeView === 'all' && playbackSource?.type === 'all'));
-      if (homeView !== 'queue') playbackSource = playlist ? { type: 'playlist', id: playlist.id } : homeView === 'favorites' ? { type: 'favorites' } : homeView === 'recommendations' ? { type: 'recommendations' } : { type: 'all' };
-      const queuedOneOff = homeView === 'queue' && playNextPaths.includes(track.path);
-      if (homeView === 'queue') playNextPaths = playNextPaths.filter(path => path !== track.path);
-      const paths = playlist ? playlist.tracks : ['favorites', 'recommendations'].includes(homeView) ? visibleTracks.map(item => item.path) : tracks.map(item => item.path);
-      if (!samePlaybackQueue) setPlaybackPaths(paths, track.path);
+      const queueRow = homeView === 'queue';
+      if (!queueRow) playbackSource = playlist ? { type: 'playlist', id: playlist.id } : homeView === 'favorites' ? { type: 'favorites' } : homeView === 'recommendations' ? { type: 'recommendations' } : { type: 'all' };
+      const queuedOneOff = queueRow && playNextPaths.includes(track.path);
+      if (queueRow) playNextPaths = playNextPaths.filter(path => path !== track.path);
+      // Build the queue from the list the song was picked from, in the order it
+      // is arranged on screen (sort order included). The queue view keeps the
+      // queue it is showing.
+      const paths = homeView === 'recommendations' ? visibleTracks.map(item => item.path) : sourceTrackPaths();
+      if (!queueRow || !playbackPaths?.length) setPlaybackPaths(paths, track.path);
       renderQueue(); playTrack(Number(row.dataset.index), true, queuedOneOff);
     };
     play.addEventListener('click', () => { showPlayer(); playFromList(); });
@@ -1481,6 +1485,11 @@ async function rescan() {
     showToast(removedCurrent ? 'Current song was removed from your music folder' : `${tracks.length} songs in your library`);
   } catch { showToast('Could not rescan that folder'); }
 }
+function stopPlaybackAtQueueEnd() {
+  audio.pause();
+  audio.currentTime = 0;
+  setPlaying(false);
+}
 function moveTrack(direction) {
   if (!tracks.length) { showToast('Choose a music folder first'); return; }
   if (currentIndex < 0) return playTrack(0);
@@ -1501,12 +1510,29 @@ function moveTrack(direction) {
   const sequence = playbackPaths?.filter(path => tracks.some(track => track.path === path)) || tracks.map(track => track.path);
   const anchor = playbackAnchorIndex(sequence);
   if (anchor < 0) return playTrack(0);
-  // Back from a one-off returns to the song it interrupted; forward continues
-  // with the next song of the playlist.
-  const nextPosition = direction < 0 && playbackResumeActive ? anchor : (anchor + direction + sequence.length) % sequence.length;
-  const nextPath = sequence[nextPosition];
-  playbackResumeActive = false;
-  return playTrack(tracks.findIndex(track => track.path === nextPath));
+  const playAt = position => playTrack(tracks.findIndex(track => track.path === sequence[position]));
+  // A one-off from another playlist: back returns to the song it interrupted,
+  // forward continues with the playlist after it.
+  if (playbackResumeActive) {
+    playbackResumeActive = false;
+    const position = direction < 0 ? anchor : anchor + 1;
+    if (position < sequence.length) return playAt(position);
+    if (repeatMode === 'all') return playAt(0);
+    return stopPlaybackAtQueueEnd();
+  }
+  const position = anchor + direction;
+  if (position >= sequence.length) {
+    if (repeatMode === 'all') return playAt(0);
+    // End of the playlist with repeat off: stop instead of wrapping back to
+    // its first song. This is the one-song-playlist case too.
+    return stopPlaybackAtQueueEnd();
+  }
+  if (position < 0) {
+    if (repeatMode === 'all') return playAt(sequence.length - 1);
+    // At the first song, Previous restarts it instead of jumping to the end.
+    return playAt(anchor);
+  }
+  return playAt(position);
 }
 
 function queuePlayNext(index, row = null) {
@@ -1815,8 +1841,7 @@ function handleTrackEnded() {
   const anchor = playbackAnchorIndex(sequence);
   if (anchor >= 0 && anchor < sequence.length - 1) { moveTrack(1); return; }
   if (repeatMode === 'all' && sequence.length) { moveTrack(1); return; }
-  setPlaying(false);
-  audio.currentTime = 0;
+  stopPlaybackAtQueueEnd();
 }
 ui.settingsFolderButton.addEventListener('click', selectFolder);
 ui.settingsRescanButton.addEventListener('click', rescan);
@@ -2240,6 +2265,9 @@ ui.sortBy.addEventListener('change', () => {
   sortMode = ui.sortBy.value;
   syncSortPicker();
   localStorage.setItem('musicSortMode', sortMode);
+  // With Shuffle off the queue follows the list's arrangement, so re-sort it
+  // too without interrupting the current song.
+  if (!shuffle && playbackSource) refreshPlaybackContext();
   renderQueue();
   if (sortMode === 'title') void indexSearchMetadata();
 });
