@@ -23,7 +23,13 @@ contextBridge.exposeInMainWorld('player', {
   revealPhoto: filePath => ipcRenderer.invoke('photo-reveal', filePath),
   trashPhotos: paths => ipcRenderer.invoke('photo-trash', paths),
   choosePhotoDestination: () => ipcRenderer.invoke('choose-photo-destination'),
+  scanPhotoTransfer: payload => ipcRenderer.invoke('photo-transfer-scan', payload),
   transferPhotos: payload => ipcRenderer.invoke('photo-transfer', payload),
+  onPhotoTransferProgress: callback => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on('photo-transfer-progress', listener);
+    return () => ipcRenderer.removeListener('photo-transfer-progress', listener);
+  },
   photoFileUrl: filePath => typeof filePath === 'string' ? pathToFileURL(filePath).href : '',
   openPhotoWindow: payload => ipcRenderer.invoke('open-photo-window', payload),
   getPhotoPayload: () => ipcRenderer.invoke('photo-window-payload'),

@@ -18,6 +18,16 @@ const photosSelectActions = $('photosSelectActions');
 const photosAddButton = $('photosAddButton');
 const photosAddMenu = $('photosAddMenu');
 const photosDeleteButton = $('photosDeleteButton');
+const photosTransferModal = $('photosTransferModal');
+const photosTransferTitle = $('photosTransferTitle');
+const photosTransferCount = $('photosTransferCount');
+const photosTransferTrack = $('photosTransferTrack');
+const photosTransferBar = $('photosTransferBar');
+const photosTransferName = $('photosTransferName');
+const photosConflictModal = $('photosConflictModal');
+const photosConflictTitle = $('photosConflictTitle');
+const photosConflictText = $('photosConflictText');
+const photosConflictStrip = $('photosConflictStrip');
 
 const FOLDER_KEY = 'photoFolders';
 const SORT_KEY = 'photosSort';
@@ -48,7 +58,10 @@ const state = {
   lastPath: null,
   slideSeconds: 5,
   selectMode: false,
-  selected: new Map()
+  selected: new Map(),
+  busy: false,
+  transferShownAt: 0,
+  transferTotal: 0
 };
 
 const thumbCache = new Map();
@@ -83,6 +96,7 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({ '&
 
 const favoriteKey = value => String(value || '').toLocaleLowerCase();
 const selectionKey = value => String(value || '').toLocaleLowerCase();
+const pluralize = (count, singular) => `${count} ${count === 1 ? singular : `${singular}s`}`;
 const isFavorite = photo => state.favorites.has(favoriteKey(photo.path));
 const favoriteCount = () => state.photos.reduce((count, photo) => count + (isFavorite(photo) ? 1 : 0), 0);
 
@@ -712,7 +726,7 @@ function updateSummary() {
     const count = state.selected.size;
     photoSummary.textContent = count
       ? `${count} ${count === 1 ? 'photo' : 'photos'} selected · ${state.filtered.length.toLocaleString()} shown`
-      : 'Select photos to add to a folder or move to the Recycle Bin';
+      : 'Select photos to favourite, move to a folder or delete';
     return;
   }
   if (!state.folders.length) {
@@ -747,8 +761,9 @@ function selectedPaths() {
 
 function syncSelectionUi() {
   const count = state.selected.size;
-  photosAddButton.disabled = count === 0;
-  photosDeleteButton.disabled = count === 0;
+  photosAddButton.disabled = state.busy || count === 0;
+  photosDeleteButton.disabled = state.busy || count === 0;
+  photosSelectButton.disabled = state.busy;
   const deleteLabel = count
     ? `Move ${count} selected ${count === 1 ? 'photo' : 'photos'} to the Recycle Bin`
     : 'Move selected photos to the Recycle Bin';
@@ -770,7 +785,7 @@ function hideAddMenu() {
 
 function setSelectMode(active) {
   const next = Boolean(active);
-  if (state.selectMode === next) return;
+  if (state.busy || state.selectMode === next) return;
   state.selectMode = next;
   if (!next) {
     state.selected.clear();
@@ -788,7 +803,7 @@ function setSelectMode(active) {
 }
 
 function togglePhotoSelection(photo) {
-  if (!photo) return;
+  if (!photo || state.busy) return;
   const key = selectionKey(photo.path);
   if (state.selected.has(key)) state.selected.delete(key);
   else state.selected.set(key, photo.path);
@@ -809,42 +824,228 @@ function remapFavoritePaths(items) {
   }
 }
 
-async function deleteSelectedPhotos() {
+/* ---------- Move guard rails ---------- */
+
+function isPhotoDialogOpen() {
+  return !photosTransferModal.classList.contains('hidden')
+    || !photosConflictModal.classList.contains('hidden');
+}
+
+function showTransferProgress(title, total) {
+  state.transferShownAt = performance.now();
+  state.transferTotal = Math.max(1, total);
+  photosTransferTitle.textContent = title;
+  photosTransferCount.textContent = `0 of ${total}`;
+  photosTransferName.textContent = 'Preparing…';
+  photosTransferBar.style.width = '0%';
+  photosTransferTrack.setAttribute('aria-valuenow', '0');
+  photosTransferModal.classList.remove('hidden');
+}
+
+function updateTransferProgress(progress) {
+  const total = Math.max(1, Number(progress?.total) || state.transferTotal);
+  const done = Math.max(0, Math.min(Number(progress?.done) || 0, total));
+  const percent = Math.round((done / total) * 100);
+  photosTransferCount.textContent = `${done} of ${total}`;
+  photosTransferName.textContent = progress?.name || 'Preparing…';
+  photosTransferBar.style.width = `${percent}%`;
+  photosTransferTrack.setAttribute('aria-valuenow', String(percent));
+}
+
+async function hideTransferProgress() {
+  if (photosTransferModal.classList.contains('hidden')) return;
+  // File moves can finish in a few milliseconds; keep the popup visible long
+  // enough that the work is actually perceptible, then close it.
+  const elapsed = performance.now() - state.transferShownAt;
+  if (elapsed < 500) await new Promise(resolve => setTimeout(resolve, 500 - elapsed));
+  photosTransferModal.classList.add('hidden');
+}
+
+async function loadConflictThumb(tile) {
+  if (!tile || tile.dataset.loading) return;
+  const image = tile.querySelector('img');
+  const filePath = tile.dataset.path;
+  if (!image || !filePath) {
+    tile.classList.add('is-missing');
+    return;
+  }
+  tile.dataset.loading = '1';
+  try {
+    const rendition = await playerApi.getPhotoRendition(filePath, 220, { allowRender: true });
+    if (rendition?.url && image.isConnected) image.src = rendition.url;
+    else tile.classList.add('is-missing');
+  } catch {
+    tile.classList.add('is-missing');
+  }
+}
+
+const conflictThumbObserver = 'IntersectionObserver' in window
+  ? new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        conflictThumbObserver.unobserve(entry.target);
+        void loadConflictThumb(entry.target);
+      }
+    }, { root: photosConflictStrip, rootMargin: '280px' })
+  : null;
+
+function renderConflictPhotos(conflicts) {
+  photosConflictStrip.replaceChildren();
+  for (const conflict of conflicts) {
+    const tile = document.createElement('figure');
+    tile.className = 'photos-conflict-thumb';
+    const frame = document.createElement('span');
+    frame.className = 'photos-conflict-frame';
+    const image = document.createElement('img');
+    image.alt = conflict.name;
+    image.decoding = 'async';
+    frame.append(image);
+    const caption = document.createElement('figcaption');
+    caption.textContent = conflict.name;
+    caption.title = conflict.name;
+    tile.append(frame, caption);
+    const existingPath = conflict.existing?.path;
+    if (existingPath) {
+      tile.dataset.path = existingPath;
+      if (conflictThumbObserver) conflictThumbObserver.observe(tile);
+      else void loadConflictThumb(tile);
+    } else {
+      tile.classList.add('is-missing');
+    }
+    photosConflictStrip.append(tile);
+  }
+  photosConflictStrip.scrollLeft = 0;
+}
+
+function askTransferConflict({ conflicts, movedCount, destination }) {
+  return new Promise(resolve => {
+    const folder = folderLabel(destination);
+    const movedText = movedCount ? `${pluralize(movedCount, 'photo')} moved to ${folder}. ` : '';
+    const existsText = conflicts.length === 1 ? '1 photo already exists' : `${conflicts.length} photos already exist`;
+    photosConflictTitle.textContent = conflicts.length === 1 ? 'This photo already exists' : 'Some photos already exist';
+    photosConflictText.textContent = `${movedText}${existsText} in ${folder}. Choose what to do with the existing ${conflicts.length === 1 ? 'file' : 'files'}.`;
+    renderConflictPhotos(conflicts);
+    photosConflictModal.classList.remove('hidden');
+    const primary = photosConflictModal.querySelector('[data-conflict-choice="keep-both"]');
+    primary?.focus({ preventScroll: true });
+
+    const onKey = event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish('ignore');
+    };
+    const onClick = event => {
+      const button = event.target.closest('[data-conflict-choice]');
+      if (!button) return;
+      finish(button.dataset.conflictChoice);
+    };
+    function finish(choice) {
+      document.removeEventListener('keydown', onKey, true);
+      photosConflictModal.removeEventListener('click', onClick);
+      photosConflictModal.classList.add('hidden');
+      photosConflictStrip.replaceChildren();
+      resolve(choice);
+    }
+    document.addEventListener('keydown', onKey, true);
+    photosConflictModal.addEventListener('click', onClick);
+  });
+}
+
+function addSelectedToFavorites() {
+  if (state.busy) return;
   const paths = selectedPaths();
   if (!paths.length) {
     showToast('Select photos first');
     return;
   }
-  const result = await playerApi.trashPhotos(paths);
-  const trashedPaths = Array.isArray(result?.trashed) ? result.trashed : [];
-  if (!trashedPaths.length) {
-    showToast('Could not move the photos to the Recycle Bin');
+  hideAddMenu();
+  let added = 0;
+  for (const filePath of paths) {
+    const key = favoriteKey(filePath);
+    if (state.favorites.has(key)) continue;
+    state.favorites.add(key);
+    added++;
+  }
+  if (!added) {
+    showToast(paths.length === 1 ? 'This photo is already in favourites' : 'All selected photos are already in favourites');
     return;
   }
-  const trashed = new Set(trashedPaths.map(selectionKey));
-  state.photos = state.photos.filter(photo => !trashed.has(selectionKey(photo.path)));
-  let favoritesChanged = false;
-  for (const key of [...state.favorites]) {
-    if (!trashed.has(key)) continue;
-    state.favorites.delete(key);
-    favoritesChanged = true;
+  try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...state.favorites])); } catch {}
+  refreshFavoriteToggles();
+  renderFolders();
+  updateSummary();
+  if (state.favoritesOnly) renderGrid({ preserveScroll: true });
+  showToast(`Added ${pluralize(added, 'photo')} to favourites`);
+}
+
+function applyTransferResults({ destination, items }) {
+  const moved = new Set(items.map(item => selectionKey(item.source)));
+  state.photos = state.photos.filter(photo => !moved.has(selectionKey(photo.path)));
+  remapFavoritePaths(items);
+  if (state.lastPath && moved.has(selectionKey(state.lastPath))) {
+    const next = items.find(item => selectionKey(item.source) === selectionKey(state.lastPath))?.target;
+    state.lastPath = next || null;
+    try {
+      if (next) localStorage.setItem(LAST_PATH_KEY, next);
+      else localStorage.removeItem(LAST_PATH_KEY);
+    } catch {}
   }
-  if (favoritesChanged) {
-    try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...state.favorites])); } catch {}
+  // Keep anything that was not moved selected so the user can retry it.
+  for (const key of moved) state.selected.delete(key);
+  if (!state.folders.some(folder => folderKey(folder) === folderKey(destination))) {
+    state.folders.push(stripTrailing(destination));
+    saveFolders();
   }
-  if (state.lastPath && trashed.has(selectionKey(state.lastPath))) {
-    state.lastPath = null;
-    try { localStorage.removeItem(LAST_PATH_KEY); } catch {}
-  }
-  state.selected.clear();
   renderFolders();
   renderGrid({ preserveScroll: true });
   syncSelectionUi();
-  const failed = Array.isArray(result?.failed) ? result.failed.length : 0;
-  showToast(`Moved ${trashedPaths.length} ${trashedPaths.length === 1 ? 'photo' : 'photos'} to the Recycle Bin${failed ? ` · ${failed} could not be moved` : ''}`);
+}
+
+async function deleteSelectedPhotos() {
+  if (state.busy) return;
+  const paths = selectedPaths();
+  if (!paths.length) {
+    showToast('Select photos first');
+    return;
+  }
+  state.busy = true;
+  syncSelectionUi();
+  try {
+    const result = await playerApi.trashPhotos(paths);
+    const trashedPaths = Array.isArray(result?.trashed) ? result.trashed : [];
+    if (!trashedPaths.length) {
+      showToast('Could not move the photos to the Recycle Bin');
+      return;
+    }
+    const trashed = new Set(trashedPaths.map(selectionKey));
+    state.photos = state.photos.filter(photo => !trashed.has(selectionKey(photo.path)));
+    let favoritesChanged = false;
+    for (const key of [...state.favorites]) {
+      if (!trashed.has(key)) continue;
+      state.favorites.delete(key);
+      favoritesChanged = true;
+    }
+    if (favoritesChanged) {
+      try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...state.favorites])); } catch {}
+    }
+    if (state.lastPath && trashed.has(selectionKey(state.lastPath))) {
+      state.lastPath = null;
+      try { localStorage.removeItem(LAST_PATH_KEY); } catch {}
+    }
+    state.selected.clear();
+    renderFolders();
+    renderGrid({ preserveScroll: true });
+    const failed = Array.isArray(result?.failed) ? result.failed.length : 0;
+    showToast(`Moved ${pluralize(trashedPaths.length, 'photo')} to the Recycle Bin${failed ? ` · ${failed} could not be moved` : ''}`);
+  } finally {
+    state.busy = false;
+    syncSelectionUi();
+  }
 }
 
 async function transferSelected(mode) {
+  if (state.busy) return;
   const paths = selectedPaths();
   if (!paths.length) {
     showToast('Select photos first');
@@ -853,37 +1054,94 @@ async function transferSelected(mode) {
   hideAddMenu();
   const destination = await playerApi.choosePhotoDestination();
   if (!destination) return;
-  const result = await playerApi.transferPhotos({ paths, destination, mode });
-  const items = Array.isArray(result?.items) ? result.items : [];
-  if (!items.length) {
-    showToast(`Could not ${mode === 'move' ? 'move' : 'add'} the selected photos`);
-    return;
-  }
-  if (mode === 'move') {
-    const moved = new Set(items.map(item => selectionKey(item.source)));
-    state.photos = state.photos.filter(photo => !moved.has(selectionKey(photo.path)));
-    remapFavoritePaths(items);
-    if (state.lastPath && moved.has(selectionKey(state.lastPath))) {
-      const next = items.find(item => selectionKey(item.source) === selectionKey(state.lastPath))?.target;
-      state.lastPath = next || null;
-      try {
-        if (next) localStorage.setItem(LAST_PATH_KEY, next);
-        else localStorage.removeItem(LAST_PATH_KEY);
-      } catch {}
-    }
-  }
-  if (!state.folders.some(folder => folderKey(folder) === folderKey(destination))) {
-    state.folders.push(stripTrailing(destination));
-    saveFolders();
-  }
-  state.selected.clear();
-  renderFolders();
-  renderGrid({ preserveScroll: true });
+
+  state.busy = true;
   syncSelectionUi();
-  const folder = folderLabel(destination);
-  const failed = Array.isArray(result?.failed) ? result.failed.length : 0;
-  showToast(`${mode === 'move' ? 'Moved' : 'Added'} ${items.length} ${items.length === 1 ? 'photo' : 'photos'} to ${folder}${failed ? ` · ${failed} skipped` : ''}`);
-  await refreshLibrary({ silent: true, keepScroll: true });
+  try {
+    const scan = await playerApi.scanPhotoTransfer({ paths, destination });
+    if (!scan) {
+      showToast('That folder cannot be used as a destination');
+      return;
+    }
+    const ready = Array.isArray(scan.ready) ? scan.ready : [];
+    const conflicts = Array.isArray(scan.conflicts) ? scan.conflicts : [];
+    const blocked = Array.isArray(scan.blocked) ? scan.blocked : [];
+    if (!ready.length && !conflicts.length) {
+      showToast(blocked.length ? 'Those photos are already in that folder' : 'No photos were moved');
+      return;
+    }
+
+    const moved = [];
+    const skipped = [];
+    const failed = [];
+    let replaced = 0;
+
+    // Move every photo that has a free destination name first. The user only
+    // gets asked about the collisions once the rest of the work is done.
+    if (ready.length) {
+      showTransferProgress(`Moving ${pluralize(ready.length, 'photo')}`, ready.length);
+      const result = await playerApi.transferPhotos({
+        paths: ready.map(item => item.source),
+        destination,
+        mode,
+        onConflict: 'keep-both'
+      });
+      if (result) {
+        moved.push(...(Array.isArray(result.items) ? result.items : []));
+        failed.push(...(Array.isArray(result.failed) ? result.failed : []));
+        skipped.push(...(Array.isArray(result.skipped) ? result.skipped : []));
+      }
+    }
+
+    if (conflicts.length) {
+      // The conflict-free batch is finished; close its progress card before
+      // asking about the files that are already in the destination.
+      photosTransferModal.classList.add('hidden');
+      const choice = await askTransferConflict({ conflicts, movedCount: moved.length, destination });
+      if (choice === 'ignore') {
+        skipped.push(...conflicts);
+      } else {
+        showTransferProgress(`Moving ${pluralize(conflicts.length, 'photo')}`, conflicts.length);
+        const result = await playerApi.transferPhotos({
+          paths: conflicts.map(item => item.source),
+          destination,
+          mode,
+          onConflict: choice
+        });
+        if (result) {
+          moved.push(...(Array.isArray(result.items) ? result.items : []));
+          failed.push(...(Array.isArray(result.failed) ? result.failed : []));
+          skipped.push(...(Array.isArray(result.skipped) ? result.skipped : []));
+          if (choice === 'replace') replaced = Array.isArray(result.items) ? result.items.length : 0;
+        }
+      }
+    }
+
+    if (!moved.length) {
+      if (blocked.length) showToast('Those photos are already in that folder');
+      else if (skipped.length) showToast(`No photos were moved · ${pluralize(skipped.length, 'photo')} left in place`);
+      else showToast('Could not move the selected photos');
+      return;
+    }
+
+    applyTransferResults({ destination, items: moved });
+    const folder = folderLabel(destination);
+    const leftovers = skipped.length + failed.length + blocked.length;
+    const details = [
+      `Moved ${pluralize(moved.length, 'photo')} to ${folder}`,
+      replaced ? `${pluralize(replaced, 'photo')} replaced` : '',
+      leftovers ? `${pluralize(leftovers, 'photo')} left in place` : ''
+    ].filter(Boolean);
+    showToast(details.join(' · '));
+    await refreshLibrary({ silent: true, keepScroll: true });
+  } catch (error) {
+    console.warn('Could not move photos:', error);
+    showToast('Could not move the selected photos');
+  } finally {
+    await hideTransferProgress();
+    state.busy = false;
+    syncSelectionUi();
+  }
 }
 
 /* ---------- Folder actions ---------- */
@@ -1020,10 +1278,16 @@ photosAddButton.addEventListener('click', event => {
   photosAddButton.setAttribute('aria-expanded', String(open));
 });
 photosAddMenu.addEventListener('click', event => {
-  const action = event.target.closest('[data-transfer-mode]');
+  const action = event.target.closest('[data-select-action]');
   if (!action) return;
-  void transferSelected(action.dataset.transferMode);
+  if (action.dataset.selectAction === 'favorite') addSelectedToFavorites();
+  else void transferSelected('move');
 });
+if (playerApi.onPhotoTransferProgress) {
+  playerApi.onPhotoTransferProgress(progress => {
+    if (!photosTransferModal.classList.contains('hidden')) updateTransferProgress(progress);
+  });
+}
 
 window.addEventListener('storage', event => {
   if (!event.key || event.key === FAVORITES_KEY) refreshFavorites();
@@ -1042,6 +1306,7 @@ document.addEventListener('click', event => {
 });
 
 document.addEventListener('keydown', event => {
+  if (isPhotoDialogOpen() || state.busy) return;
   const typing = event.target instanceof HTMLElement && event.target.matches('input, select, textarea');
   if (state.selectMode && !typing) {
     if (event.key === 'Escape') {
@@ -1101,7 +1366,10 @@ async function boot() {
     let timer;
     playerApi.onPhotosChanged(() => {
       clearTimeout(timer);
-      timer = setTimeout(() => refreshLibrary({ silent: true, keepScroll: true }), 400);
+      timer = setTimeout(() => {
+        if (state.busy) return;
+        refreshLibrary({ silent: true, keepScroll: true });
+      }, 400);
     });
   }
 }

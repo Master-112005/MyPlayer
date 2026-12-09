@@ -29,15 +29,15 @@
           <button class="photos-select-toggle" id="photosSelectButton" type="button" aria-pressed="false" title="Select photos"><span>Select</span></button>
           <div class="photos-select-actions hidden" id="photosSelectActions">
             <div class="photos-add-wrap">
-              <button class="icon-button" id="photosAddButton" type="button" title="Add or move selected photos to a folder" aria-label="Add or move selected photos to a folder" aria-haspopup="menu" aria-expanded="false" disabled>
+              <button class="icon-button" id="photosAddButton" type="button" title="Add to favourites or move selected photos to a folder" aria-label="Add to favourites or move selected photos to a folder" aria-haspopup="menu" aria-expanded="false" disabled>
                 <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
               </button>
-              <div class="photos-add-menu hidden" id="photosAddMenu" role="menu" aria-label="Add or move photos">
-                <button type="button" role="menuitem" data-transfer-mode="copy">
-                  <span class="photos-add-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h7l2 2h8v8.8a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7V7.5Z"/><path d="M12 12v5M9.5 14.5h5"/></svg></span>
-                  <span><strong>Add to folder</strong><small>Copy the photos and keep the originals</small></span>
+              <div class="photos-add-menu hidden" id="photosAddMenu" role="menu" aria-label="Favourite or move photos">
+                <button type="button" role="menuitem" data-select-action="favorite">
+                  <span class="photos-add-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.2 4.9 13.3a4.6 4.6 0 0 1 6.5-6.5l.6.6.6-.6a4.6 4.6 0 0 1 6.5 6.5Z"/></svg></span>
+                  <span><strong>Add to favourites</strong><small>Mark the selected photos as favourites</small></span>
                 </button>
-                <button type="button" role="menuitem" data-transfer-mode="move">
+                <button type="button" role="menuitem" data-select-action="move">
                   <span class="photos-add-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h7l2 2h8v8.8a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7V7.5Z"/><path d="M10 14h6m-2.5-2.5L16 14l-2.5 2.5"/></svg></span>
                   <span><strong>Move to folder</strong><small>Move the originals to another folder</small></span>
                 </button>
@@ -121,6 +121,35 @@
     </section>
 
     <div class="photos-toast" id="photosToast" role="status" aria-live="polite"></div>
+
+    <div class="photos-modal hidden" id="photosTransferModal" role="dialog" aria-modal="true" aria-labelledby="photosTransferTitle" aria-describedby="photosTransferName">
+      <div class="photos-modal-card photos-progress-card">
+        <div class="photos-progress-head">
+          <strong id="photosTransferTitle">Moving photos</strong>
+          <span id="photosTransferCount">0 of 0</span>
+        </div>
+        <div class="photos-progress-track" id="photosTransferTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="photosTransferBar"></span></div>
+        <small id="photosTransferName">Preparing…</small>
+      </div>
+    </div>
+
+    <div class="photos-modal hidden" id="photosConflictModal" role="dialog" aria-modal="true" aria-labelledby="photosConflictTitle" aria-describedby="photosConflictText">
+      <div class="photos-modal-card photos-conflict-card">
+        <div class="photos-conflict-head">
+          <span class="photos-conflict-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 8.4v5.2M12 16.9v.1"/><path d="M10.3 4.4 3.5 17a2 2 0 0 0 1.8 3h13.4a2 2 0 0 0 1.8-3L13.7 4.4a2 2 0 0 0-3.4 0Z"/></svg></span>
+          <div class="photos-conflict-copy">
+            <strong id="photosConflictTitle">Some photos already exist</strong>
+            <small id="photosConflictText"></small>
+          </div>
+        </div>
+        <div class="photos-conflict-strip" id="photosConflictStrip"></div>
+        <div class="photos-conflict-actions">
+          <button class="photos-modal-button ghost" type="button" data-conflict-choice="ignore" title="Leave the photos that already exist untouched">Ignore existing</button>
+          <button class="photos-modal-button" type="button" data-conflict-choice="replace" title="Overwrite the photos that already exist">Replace</button>
+          <button class="photos-modal-button primary" type="button" data-conflict-choice="keep-both" title="Keep both copies by renaming the incoming photos">Keep both</button>
+        </div>
+      </div>
+    </div>
   </main>
   <script src="../utilities/scroll-fade.js"></script>
   <script type="module" src="photos.js"></script>

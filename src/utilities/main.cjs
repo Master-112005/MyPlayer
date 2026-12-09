@@ -950,6 +950,20 @@ function validPhotoPath(filePath) {
   return typeof filePath === 'string' && path.isAbsolute(filePath) && isPhotoPath(filePath);
 }
 
+async function photoFileExists(filePath) {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function samePhotoDirectory(left, right) {
+  if (typeof left !== 'string' || typeof right !== 'string') return false;
+  return path.resolve(left).toLocaleLowerCase() === path.resolve(right).toLocaleLowerCase();
+}
+
 async function uniquePhotoDestination(directory, filename) {
   const extension = path.extname(filename);
   const stem = path.basename(filename, extension);
@@ -965,13 +979,13 @@ async function uniquePhotoDestination(directory, filename) {
   throw new Error('No available file name in the destination folder');
 }
 
-async function movePhotoFile(source, destination) {
+async function movePhotoFile(source, destination, overwrite = false) {
   try {
     await fs.rename(source, destination);
   } catch (error) {
     // A move across drives fails with EXDEV; copy first, then remove the source.
     if (error?.code !== 'EXDEV') throw error;
-    await fs.copyFile(source, destination, fsSync.constants.COPYFILE_EXCL);
+    await fs.copyFile(source, destination, overwrite ? 0 : fsSync.constants.COPYFILE_EXCL);
     await fs.unlink(source);
   }
 }
@@ -1100,9 +1114,61 @@ ipcMain.handle('choose-photo-destination', async event => {
   });
   return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
 });
+ipcMain.handle('photo-transfer-scan', async (event, payload) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return null;
+  const destination = typeof payload?.destination === 'string' && path.isAbsolute(payload.destination)
+    ? path.resolve(payload.destination)
+    : '';
+  if (!destination) return null;
+  try { if (!(await fs.stat(destination)).isDirectory()) return null; } catch { return null; }
+  const list = [...new Set((Array.isArray(payload?.paths) ? payload.paths : []).filter(validPhotoPath))];
+  const ready = [];
+  const conflicts = [];
+  const blocked = [];
+  const claimed = new Map();
+  for (const source of list) {
+    if (samePhotoDirectory(path.dirname(source), destination)) {
+      blocked.push({ source, reason: 'same-folder' });
+      continue;
+    }
+    let stat;
+    try { stat = await fs.stat(source); } catch {
+      blocked.push({ source, reason: 'missing' });
+      continue;
+    }
+    if (!stat.isFile()) {
+      blocked.push({ source, reason: 'missing' });
+      continue;
+    }
+    const name = path.basename(source);
+    const target = path.join(destination, name);
+    const nameKey = name.toLocaleLowerCase();
+    let existing = null;
+    try {
+      const targetStat = await fs.stat(target);
+      existing = { path: target, size: targetStat.size, modifiedAt: targetStat.mtimeMs, duplicate: false };
+    } catch {
+      // Another selected photo already claims this file name, so moving both
+      // would silently overwrite one of them. Treat it as a conflict too.
+      if (claimed.has(nameKey)) {
+        existing = { path: target, size: 0, modifiedAt: 0, duplicate: true, source: claimed.get(nameKey) };
+      }
+    }
+    if (existing) {
+      conflicts.push({ source, name, target, existing });
+      continue;
+    }
+    claimed.set(nameKey, source);
+    ready.push({ source, name, target });
+  }
+  return { destination, ready, conflicts, blocked };
+});
 ipcMain.handle('photo-transfer', async (event, payload) => {
   if (!mainWindow || event.sender !== mainWindow.webContents) return null;
-  const mode = payload?.mode === 'move' ? 'move' : 'copy';
+  const mode = payload?.mode === 'copy' ? 'copy' : 'move';
+  const onConflict = payload?.onConflict === 'replace' || payload?.onConflict === 'skip'
+    ? payload.onConflict
+    : 'keep-both';
   const destination = typeof payload?.destination === 'string' && path.isAbsolute(payload.destination)
     ? path.resolve(payload.destination)
     : '';
@@ -1111,23 +1177,45 @@ ipcMain.handle('photo-transfer', async (event, payload) => {
   const list = [...new Set((Array.isArray(payload?.paths) ? payload.paths : []).filter(validPhotoPath))];
   const items = [];
   const failed = [];
+  const skipped = [];
+  const total = list.length;
+  let done = 0;
+  const report = name => {
+    done++;
+    if (!event.sender.isDestroyed()) event.sender.send('photo-transfer-progress', { done, total, name });
+  };
+  if (!event.sender.isDestroyed()) event.sender.send('photo-transfer-progress', { done: 0, total, name: '' });
   for (const source of list) {
+    const name = path.basename(source);
     try {
-      if (path.dirname(source).toLocaleLowerCase() === destination.toLocaleLowerCase()) {
-        failed.push(source);
+      if (samePhotoDirectory(path.dirname(source), destination)) {
+        failed.push({ source, reason: 'same-folder' });
+        report(name);
         continue;
       }
-      const target = await uniquePhotoDestination(destination, path.basename(source));
-      if (mode === 'move') await movePhotoFile(source, target);
-      else await fs.copyFile(source, target, fsSync.constants.COPYFILE_EXCL);
-      items.push({ source, target });
+      const targetPath = path.join(destination, name);
+      const exists = await photoFileExists(targetPath);
+      if (exists && onConflict === 'skip') {
+        skipped.push({ source, target: targetPath });
+        report(name);
+        continue;
+      }
+      let target = targetPath;
+      if (exists && onConflict === 'keep-both') target = await uniquePhotoDestination(destination, name);
+      if (mode === 'move') await movePhotoFile(source, target, exists && onConflict === 'replace');
+      else await fs.copyFile(source, target, exists && onConflict === 'replace' ? 0 : fsSync.constants.COPYFILE_EXCL);
+      items.push({ source, target, replaced: exists && onConflict === 'replace' });
+      for (const key of photoMetadataCache.keys()) {
+        if (key.startsWith(`${source}|`)) photoMetadataCache.delete(key);
+      }
     } catch (error) {
       console.warn(`Could not ${mode} photo:`, error.message);
-      failed.push(source);
+      failed.push({ source, reason: error?.code || 'failed' });
     }
+    report(name);
   }
   if (items.length && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('photos-changed');
-  return { mode, destination, items, failed };
+  return { mode, destination, items, failed, skipped };
 });
 ipcMain.handle('open-photo-window', (event, payload) => {
   if (!mainWindow || event.sender !== mainWindow.webContents) return false;
