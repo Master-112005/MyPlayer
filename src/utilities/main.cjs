@@ -113,7 +113,11 @@ async function renderWithSharp(filePath, maxSize, quality) {
   const extension = extensionOf(filePath);
   const options = { failOn: 'none', animated: false, limitInputPixels: 268402689 };
   if (extension === '.svg') options.density = Math.max(96, Math.min(600, Math.round(maxSize / 2)));
-  const { data, info } = await encodeJpeg(sharp(filePath, options).rotate(), maxSize, quality);
+  // Decode from a buffer rather than the path: libvips keeps a path input's
+  // file handle open, which makes the file impossible to move to the Recycle
+  // Bin until the process exits. The read is closed immediately after.
+  const input = await fs.readFile(filePath);
+  const { data, info } = await encodeJpeg(sharp(input, options).rotate(), maxSize, quality);
   return { data, width: info.width, height: info.height, sourceWidth: info.width, sourceHeight: info.height };
 }
 
@@ -160,7 +164,8 @@ async function renderRaw(filePath, maxSize, quality) {
   }
   // Some DNG/TIFF-based files have no JPEG preview. Let libvips try the
   // container before giving up; malformed RAW data simply fails safely.
-  const { data, info } = await encodeJpeg(sharp(filePath, { failOn: 'none', limitInputPixels: 268402689 }).rotate(), maxSize, quality);
+  const input = await fs.readFile(filePath);
+  const { data, info } = await encodeJpeg(sharp(input, { failOn: 'none', limitInputPixels: 268402689 }).rotate(), maxSize, quality);
   return { data, width: info.width, height: info.height, preview: false };
 }
 
@@ -253,7 +258,8 @@ async function readPhotoMetadata(filePath) {
   let image = {};
   try {
     const sharp = await loadSharp();
-    const metadata = await sharp(filePath, { failOn: 'none' }).metadata();
+    const input = await fs.readFile(filePath);
+    const metadata = await sharp(input, { failOn: 'none' }).metadata();
     image = {
       width: metadata.width || null,
       height: metadata.height || null,
@@ -944,6 +950,32 @@ function validPhotoPath(filePath) {
   return typeof filePath === 'string' && path.isAbsolute(filePath) && isPhotoPath(filePath);
 }
 
+async function uniquePhotoDestination(directory, filename) {
+  const extension = path.extname(filename);
+  const stem = path.basename(filename, extension);
+  let candidate = path.join(directory, filename);
+  for (let index = 2; index < 10000; index++) {
+    try {
+      await fs.access(candidate);
+    } catch {
+      return candidate;
+    }
+    candidate = path.join(directory, `${stem} (${index})${extension}`);
+  }
+  throw new Error('No available file name in the destination folder');
+}
+
+async function movePhotoFile(source, destination) {
+  try {
+    await fs.rename(source, destination);
+  } catch (error) {
+    // A move across drives fails with EXDEV; copy first, then remove the source.
+    if (error?.code !== 'EXDEV') throw error;
+    await fs.copyFile(source, destination, fsSync.constants.COPYFILE_EXCL);
+    await fs.unlink(source);
+  }
+}
+
 const photoFolderWatchers = new Map();
 let photoFolderWatchTimer;
 
@@ -1036,6 +1068,66 @@ ipcMain.handle('photo-reveal', (event, filePath) => {
   if (event.sender !== mainWindow?.webContents && event.sender !== photoWindow?.webContents) return false;
   if (!validPhotoPath(filePath)) return false;
   try { shell.showItemInFolder(filePath); return true; } catch { return false; }
+});
+ipcMain.handle('photo-trash', async (event, paths) => {
+  if (event.sender !== mainWindow?.webContents && event.sender !== photoWindow?.webContents) {
+    return { trashed: [], failed: [] };
+  }
+  const list = [...new Set((Array.isArray(paths) ? paths : [paths]).filter(validPhotoPath))];
+  const trashed = [];
+  const failed = [];
+  for (const filePath of list) {
+    try {
+      await shell.trashItem(filePath);
+      trashed.push(filePath);
+      for (const key of photoMetadataCache.keys()) {
+        if (key.startsWith(`${filePath}|`)) photoMetadataCache.delete(key);
+      }
+    } catch (error) {
+      console.warn('Could not move photo to the Recycle Bin:', error.message);
+      failed.push(filePath);
+    }
+  }
+  if (trashed.length && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('photos-changed');
+  return { trashed, failed };
+});
+ipcMain.handle('choose-photo-destination', async event => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return null;
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choose a destination folder',
+    buttonLabel: 'Choose folder',
+    properties: ['openDirectory']
+  });
+  return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
+});
+ipcMain.handle('photo-transfer', async (event, payload) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return null;
+  const mode = payload?.mode === 'move' ? 'move' : 'copy';
+  const destination = typeof payload?.destination === 'string' && path.isAbsolute(payload.destination)
+    ? path.resolve(payload.destination)
+    : '';
+  if (!destination) return null;
+  try { if (!(await fs.stat(destination)).isDirectory()) return null; } catch { return null; }
+  const list = [...new Set((Array.isArray(payload?.paths) ? payload.paths : []).filter(validPhotoPath))];
+  const items = [];
+  const failed = [];
+  for (const source of list) {
+    try {
+      if (path.dirname(source).toLocaleLowerCase() === destination.toLocaleLowerCase()) {
+        failed.push(source);
+        continue;
+      }
+      const target = await uniquePhotoDestination(destination, path.basename(source));
+      if (mode === 'move') await movePhotoFile(source, target);
+      else await fs.copyFile(source, target, fsSync.constants.COPYFILE_EXCL);
+      items.push({ source, target });
+    } catch (error) {
+      console.warn(`Could not ${mode} photo:`, error.message);
+      failed.push(source);
+    }
+  }
+  if (items.length && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('photos-changed');
+  return { mode, destination, items, failed };
 });
 ipcMain.handle('open-photo-window', (event, payload) => {
   if (!mainWindow || event.sender !== mainWindow.webContents) return false;

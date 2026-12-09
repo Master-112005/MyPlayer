@@ -12,8 +12,12 @@ const photoSort = $('photoSort');
 const photoSummary = $('photoSummary');
 const photoFolderChips = $('photoFolderChips');
 const photoFolderList = $('photoFolderList');
-const photoResume = $('photoResume');
 const photoSlideshowTop = $('photosSlideshowTop');
+const photosSelectButton = $('photosSelectButton');
+const photosSelectActions = $('photosSelectActions');
+const photosAddButton = $('photosAddButton');
+const photosAddMenu = $('photosAddMenu');
+const photosDeleteButton = $('photosDeleteButton');
 
 const FOLDER_KEY = 'photoFolders';
 const SORT_KEY = 'photosSort';
@@ -42,7 +46,9 @@ const state = {
   pendingScrollTop: 0,
   startupPath: null,
   lastPath: null,
-  slideSeconds: 5
+  slideSeconds: 5,
+  selectMode: false,
+  selected: new Map()
 };
 
 const thumbCache = new Map();
@@ -76,6 +82,7 @@ const isDirectThumbnail = photo => DIRECT_THUMBNAIL_ONLY.has(photo.extension || 
 const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 
 const favoriteKey = value => String(value || '').toLocaleLowerCase();
+const selectionKey = value => String(value || '').toLocaleLowerCase();
 const isFavorite = photo => state.favorites.has(favoriteKey(photo.path));
 const favoriteCount = () => state.photos.reduce((count, photo) => count + (isFavorite(photo) ? 1 : 0), 0);
 
@@ -189,18 +196,6 @@ function saveFolders() {
 function rememberPath(path) {
   state.lastPath = path;
   try { localStorage.setItem(LAST_PATH_KEY, path); } catch {}
-  updateResumeButton();
-}
-
-function updateResumeButton() {
-  const resumePhoto = state.lastPath ? state.photos.find(photo => photo.path === state.lastPath) : null;
-  if (!resumePhoto) {
-    photoResume.classList.add('hidden');
-    return;
-  }
-  photoResume.textContent = `Continue · ${resumePhoto.title || resumePhoto.filename}`;
-  photoResume.classList.remove('hidden');
-  photoResume.title = `Continue with ${resumePhoto.filename}`;
 }
 
 /* ---------- Scanning ---------- */
@@ -240,7 +235,7 @@ async function refreshLibrary({ silent = false, keepScroll = false } = {}) {
     renderFolders();
     renderGrid({ preserveScroll: keepScroll });
     updateSummary();
-    updateResumeButton();
+    syncSelectionUi();
   } finally {
     state.scanning = false;
     updateSummary();
@@ -506,7 +501,9 @@ function createPhotoCard(photo, index) {
   card.className = 'photo-card';
   card.dataset.path = photo.path;
   card.dataset.index = String(index);
+  card.setAttribute('aria-pressed', String(state.selectMode && isPhotoSelected(photo)));
   if (state.lastPath === photo.path) card.classList.add('last-viewed');
+  if (state.selectMode && isPhotoSelected(photo)) cell.classList.add('is-selected');
 
   const image = document.createElement('img');
   image.alt = photo.title || photo.filename;
@@ -532,8 +529,18 @@ function createPhotoCard(photo, index) {
     badge.textContent = photo.format || photo.extension.replace('.', '').toUpperCase();
     card.append(badge);
   }
-  cell.append(card, createFavoriteToggle(photo));
-  card.addEventListener('click', () => openViewerAt(Number(card.dataset.index), false));
+  const selectMark = document.createElement('span');
+  selectMark.className = 'photo-select-check';
+  selectMark.setAttribute('aria-hidden', 'true');
+  selectMark.innerHTML = '<svg viewBox="0 0 24 24"><path d="m5.5 12.4 4.3 4.3 8.7-9"/></svg>';
+  cell.append(card, createFavoriteToggle(photo), selectMark);
+  card.addEventListener('click', () => {
+    if (state.selectMode) {
+      togglePhotoSelection(photo);
+      return;
+    }
+    openViewerAt(Number(card.dataset.index), false);
+  });
   thumbTargets.set(card, { card, photo });
   thumbObserver.observe(card);
   return cell;
@@ -701,6 +708,13 @@ function selectFavoritesFilter() {
 }
 
 function updateSummary() {
+  if (state.selectMode) {
+    const count = state.selected.size;
+    photoSummary.textContent = count
+      ? `${count} ${count === 1 ? 'photo' : 'photos'} selected · ${state.filtered.length.toLocaleString()} shown`
+      : 'Select photos to add to a folder or move to the Recycle Bin';
+    return;
+  }
   if (!state.folders.length) {
     photoSummary.textContent = 'No photos yet';
     return;
@@ -719,6 +733,157 @@ function updateSummary() {
   } else {
     photoSummary.textContent = `${total} ${state.photos.length === 1 ? 'photo' : 'photos'} · ${folderCount} ${folderCount === 1 ? 'folder' : 'folders'}`;
   }
+}
+
+/* ---------- Selection, move and delete ---------- */
+
+function isPhotoSelected(photo) {
+  return state.selected.has(selectionKey(photo.path));
+}
+
+function selectedPaths() {
+  return [...state.selected.values()];
+}
+
+function syncSelectionUi() {
+  const count = state.selected.size;
+  photosAddButton.disabled = count === 0;
+  photosDeleteButton.disabled = count === 0;
+  const deleteLabel = count
+    ? `Move ${count} selected ${count === 1 ? 'photo' : 'photos'} to the Recycle Bin`
+    : 'Move selected photos to the Recycle Bin';
+  photosDeleteButton.title = deleteLabel;
+  photosDeleteButton.setAttribute('aria-label', deleteLabel);
+  for (const cell of photoGrid.querySelectorAll('.photo-cell')) {
+    const selected = state.selected.has(selectionKey(cell.dataset.path));
+    cell.classList.toggle('is-selected', selected);
+    const card = cell.querySelector('.photo-card');
+    if (card) card.setAttribute('aria-pressed', String(selected));
+  }
+  updateSummary();
+}
+
+function hideAddMenu() {
+  photosAddMenu.classList.add('hidden');
+  photosAddButton.setAttribute('aria-expanded', 'false');
+}
+
+function setSelectMode(active) {
+  const next = Boolean(active);
+  if (state.selectMode === next) return;
+  state.selectMode = next;
+  if (!next) {
+    state.selected.clear();
+    hideAddMenu();
+  } else {
+    toggleSettings(false);
+  }
+  shell.classList.toggle('select-mode', next);
+  photosSelectButton.classList.toggle('active', next);
+  photosSelectButton.setAttribute('aria-pressed', String(next));
+  photosSelectButton.querySelector('span').textContent = next ? 'Done' : 'Select';
+  photosSelectButton.title = next ? 'Finish selecting photos' : 'Select photos';
+  photosSelectActions.classList.toggle('hidden', !next);
+  syncSelectionUi();
+}
+
+function togglePhotoSelection(photo) {
+  if (!photo) return;
+  const key = selectionKey(photo.path);
+  if (state.selected.has(key)) state.selected.delete(key);
+  else state.selected.set(key, photo.path);
+  syncSelectionUi();
+}
+
+function remapFavoritePaths(items) {
+  let changed = false;
+  for (const item of items) {
+    const key = favoriteKey(item.source);
+    if (!state.favorites.has(key)) continue;
+    state.favorites.delete(key);
+    state.favorites.add(favoriteKey(item.target));
+    changed = true;
+  }
+  if (changed) {
+    try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...state.favorites])); } catch {}
+  }
+}
+
+async function deleteSelectedPhotos() {
+  const paths = selectedPaths();
+  if (!paths.length) {
+    showToast('Select photos first');
+    return;
+  }
+  const result = await playerApi.trashPhotos(paths);
+  const trashedPaths = Array.isArray(result?.trashed) ? result.trashed : [];
+  if (!trashedPaths.length) {
+    showToast('Could not move the photos to the Recycle Bin');
+    return;
+  }
+  const trashed = new Set(trashedPaths.map(selectionKey));
+  state.photos = state.photos.filter(photo => !trashed.has(selectionKey(photo.path)));
+  let favoritesChanged = false;
+  for (const key of [...state.favorites]) {
+    if (!trashed.has(key)) continue;
+    state.favorites.delete(key);
+    favoritesChanged = true;
+  }
+  if (favoritesChanged) {
+    try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...state.favorites])); } catch {}
+  }
+  if (state.lastPath && trashed.has(selectionKey(state.lastPath))) {
+    state.lastPath = null;
+    try { localStorage.removeItem(LAST_PATH_KEY); } catch {}
+  }
+  state.selected.clear();
+  renderFolders();
+  renderGrid({ preserveScroll: true });
+  syncSelectionUi();
+  const failed = Array.isArray(result?.failed) ? result.failed.length : 0;
+  showToast(`Moved ${trashedPaths.length} ${trashedPaths.length === 1 ? 'photo' : 'photos'} to the Recycle Bin${failed ? ` · ${failed} could not be moved` : ''}`);
+}
+
+async function transferSelected(mode) {
+  const paths = selectedPaths();
+  if (!paths.length) {
+    showToast('Select photos first');
+    return;
+  }
+  hideAddMenu();
+  const destination = await playerApi.choosePhotoDestination();
+  if (!destination) return;
+  const result = await playerApi.transferPhotos({ paths, destination, mode });
+  const items = Array.isArray(result?.items) ? result.items : [];
+  if (!items.length) {
+    showToast(`Could not ${mode === 'move' ? 'move' : 'add'} the selected photos`);
+    return;
+  }
+  if (mode === 'move') {
+    const moved = new Set(items.map(item => selectionKey(item.source)));
+    state.photos = state.photos.filter(photo => !moved.has(selectionKey(photo.path)));
+    remapFavoritePaths(items);
+    if (state.lastPath && moved.has(selectionKey(state.lastPath))) {
+      const next = items.find(item => selectionKey(item.source) === selectionKey(state.lastPath))?.target;
+      state.lastPath = next || null;
+      try {
+        if (next) localStorage.setItem(LAST_PATH_KEY, next);
+        else localStorage.removeItem(LAST_PATH_KEY);
+      } catch {}
+    }
+  }
+  if (!state.folders.some(folder => folderKey(folder) === folderKey(destination))) {
+    state.folders.push(stripTrailing(destination));
+    saveFolders();
+  }
+  state.selected.clear();
+  renderFolders();
+  renderGrid({ preserveScroll: true });
+  syncSelectionUi();
+  const folder = folderLabel(destination);
+  const failed = Array.isArray(result?.failed) ? result.failed.length : 0;
+  showToast(`${mode === 'move' ? 'Moved' : 'Added'} ${items.length} ${items.length === 1 ? 'photo' : 'photos'} to ${folder}${failed ? ` · ${failed} skipped` : ''}`);
+  await refreshLibrary({ silent: true, keepScroll: true });
 }
 
 /* ---------- Folder actions ---------- */
@@ -846,25 +1011,31 @@ $('photoDefaultApps').addEventListener('click', async () => {
   if (!opened) showToast('Default apps are available in the installed app');
 });
 photoSlideshowTop.addEventListener('click', openSlideshow);
+photosSelectButton.addEventListener('click', () => setSelectMode(!state.selectMode));
+photosDeleteButton.addEventListener('click', () => void deleteSelectedPhotos());
+photosAddButton.addEventListener('click', event => {
+  event.stopPropagation();
+  const open = photosAddMenu.classList.contains('hidden');
+  photosAddMenu.classList.toggle('hidden', !open);
+  photosAddButton.setAttribute('aria-expanded', String(open));
+});
+photosAddMenu.addEventListener('click', event => {
+  const action = event.target.closest('[data-transfer-mode]');
+  if (!action) return;
+  void transferSelected(action.dataset.transferMode);
+});
 
 window.addEventListener('storage', event => {
   if (!event.key || event.key === FAVORITES_KEY) refreshFavorites();
 });
 window.addEventListener('focus', refreshFavorites);
 
-photoResume.addEventListener('click', () => {
-  if (!state.lastPath) return;
-  state.query = '';
-  photoSearch.value = '';
-  state.folderFilter = 'all';
-  state.favoritesOnly = false;
-  renderFolders();
-  renderGrid();
-  const index = state.filtered.findIndex(photo => photo.path === state.lastPath);
-  if (index >= 0) openViewerAt(index, false);
-});
-
 document.addEventListener('click', event => {
+  if (!photosAddMenu.classList.contains('hidden')
+    && !photosAddMenu.contains(event.target)
+    && !photosAddButton.contains(event.target)) {
+    hideAddMenu();
+  }
   if (photosSettingsPanel.classList.contains('hidden')) return;
   if (photosSettingsPanel.contains(event.target) || $('photosSettingsButton').contains(event.target)) return;
   toggleSettings(false);
@@ -872,6 +1043,25 @@ document.addEventListener('click', event => {
 
 document.addEventListener('keydown', event => {
   const typing = event.target instanceof HTMLElement && event.target.matches('input, select, textarea');
+  if (state.selectMode && !typing) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (!photosAddMenu.classList.contains('hidden')) hideAddMenu();
+      else setSelectMode(false);
+      return;
+    }
+    if ((event.key === 'Delete' || event.key === 'Backspace') && state.selected.size) {
+      event.preventDefault();
+      void deleteSelectedPhotos();
+      return;
+    }
+    if ((event.key === 'a' || event.key === 'A') && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      for (const photo of state.filtered) state.selected.set(selectionKey(photo.path), photo.path);
+      syncSelectionUi();
+      return;
+    }
+  }
   if (event.key === '/' && !typing) {
     event.preventDefault();
     photoSearch.focus();

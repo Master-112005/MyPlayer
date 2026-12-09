@@ -119,6 +119,9 @@ body { user-select: none; }
 .favorite-button.active:hover { background: rgba(255, 107, 149, .3); border-color: rgba(255, 107, 149, .72); }
 .favorite-button.active:active svg { transform: scale(.86); }
 
+.delete-button { color: rgba(255, 198, 193, .9); }
+.delete-button:hover { background: rgba(214, 74, 64, .4); border-color: rgba(255, 152, 142, .55); color: #fff; }
+
 /* ---------- Stage ---------- */
 
 .viewer-stage {

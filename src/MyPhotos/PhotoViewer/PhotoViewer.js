@@ -28,6 +28,7 @@ const editSave = $('editSave');
 const editHint = $('editHint');
 const fullscreenButton = $('fullscreenButton');
 const favoriteButton = $('favoriteButton');
+const deleteButton = $('deleteButton');
 
 const DIRECT_EXTENSIONS = new Set(['.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.gif', '.webp', '.avif', '.bmp', '.ico', '.svg']);
 const FAVORITES_KEY = 'photoFavorites';
@@ -605,6 +606,35 @@ function toggleFavorite() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Deleting to the Recycle Bin                                        */
+/* ------------------------------------------------------------------ */
+
+async function trashCurrent() {
+  if (!state.current) return;
+  if (isEditing()) {
+    showToast('Finish editing before deleting this photo');
+    return;
+  }
+  const path = state.current;
+  const result = await playerApi.trashPhotos([path]);
+  if (!Array.isArray(result?.trashed) || !result.trashed.length) {
+    showToast('Could not move this photo to the Recycle Bin');
+    return;
+  }
+  const favorites = readFavorites().filter(item => favoriteKey(item) !== favoriteKey(path));
+  try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites)); } catch {}
+  const index = state.paths.indexOf(path);
+  if (index >= 0) state.paths.splice(index, 1);
+  showToast('Moved to the Recycle Bin');
+  if (!state.paths.length) {
+    playerApi.close();
+    return;
+  }
+  if (state.current === path) await showPhoto(Math.max(0, Math.min(index, state.paths.length - 1)));
+  else syncNavAvailability();
+}
+
+/* ------------------------------------------------------------------ */
 /* Fullscreen + window controls                                        */
 /* ------------------------------------------------------------------ */
 
@@ -636,6 +666,7 @@ function wireEvents() {
   $('minimizeButton').addEventListener('click', () => playerApi.minimize());
   fullscreenButton.addEventListener('click', toggleFullscreen);
   favoriteButton.addEventListener('click', toggleFavorite);
+  deleteButton.addEventListener('click', () => void trashCurrent());
   infoButton.addEventListener('click', () => toggleInfo());
   editButton.addEventListener('click', () => editor?.toggle());
   $('infoClose').addEventListener('click', () => toggleInfo(false));
@@ -721,6 +752,7 @@ function wireEvents() {
       case 'F': event.preventDefault(); void toggleFullscreen(); break;
       case 'h':
       case 'H': event.preventDefault(); toggleFavorite(); break;
+      case 'Delete': event.preventDefault(); void trashCurrent(); break;
       case '+':
       case '=': event.preventDefault(); setZoom(state.zoom * 1.25, true); break;
       case '-':

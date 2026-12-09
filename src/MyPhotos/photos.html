@@ -26,7 +26,27 @@
           <kbd>/</kbd>
         </label>
         <div class="photos-window-actions">
-          <label class="photos-sort"><span>Sort</span><select id="photoSort" aria-label="Sort photos"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="name">Name</option></select></label>
+          <button class="photos-select-toggle" id="photosSelectButton" type="button" aria-pressed="false" title="Select photos"><span>Select</span></button>
+          <div class="photos-select-actions hidden" id="photosSelectActions">
+            <div class="photos-add-wrap">
+              <button class="icon-button" id="photosAddButton" type="button" title="Add or move selected photos to a folder" aria-label="Add or move selected photos to a folder" aria-haspopup="menu" aria-expanded="false" disabled>
+                <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+              <div class="photos-add-menu hidden" id="photosAddMenu" role="menu" aria-label="Add or move photos">
+                <button type="button" role="menuitem" data-transfer-mode="copy">
+                  <span class="photos-add-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h7l2 2h8v8.8a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7V7.5Z"/><path d="M12 12v5M9.5 14.5h5"/></svg></span>
+                  <span><strong>Add to folder</strong><small>Copy the photos and keep the originals</small></span>
+                </button>
+                <button type="button" role="menuitem" data-transfer-mode="move">
+                  <span class="photos-add-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h7l2 2h8v8.8a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7V7.5Z"/><path d="M10 14h6m-2.5-2.5L16 14l-2.5 2.5"/></svg></span>
+                  <span><strong>Move to folder</strong><small>Move the originals to another folder</small></span>
+                </button>
+              </div>
+            </div>
+            <button class="icon-button photo-delete-action" id="photosDeleteButton" type="button" title="Move selected photos to the Recycle Bin" aria-label="Move selected photos to the Recycle Bin" disabled>
+              <svg viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 4.5h5M6.5 7l.8 11.2a1.8 1.8 0 0 0 1.8 1.7h5.8a1.8 1.8 0 0 0 1.8-1.7L17.5 7"/><path d="M10 10.5v5.8M14 10.5v5.8"/></svg>
+            </button>
+          </div>
           <button class="icon-button" id="photosSlideshowTop" title="Start slideshow" aria-label="Start slideshow">
             <svg viewBox="0 0 24 24"><path d="m9 7 9 5-9 5V7Z"/></svg>
           </button>
@@ -76,7 +96,7 @@
       <div class="photos-toolbar">
         <div class="photos-chips" id="photoFolderChips" role="tablist" aria-label="Filter by folder"></div>
         <div class="photos-toolbar-right">
-          <button class="photos-resume hidden" id="photoResume" type="button" title="Continue where you left off"></button>
+          <label class="photos-sort"><span>Sort by</span><select id="photoSort" aria-label="Sort photos"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="name">Name</option></select></label>
         </div>
       </div>
 

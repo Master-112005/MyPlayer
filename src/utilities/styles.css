@@ -595,11 +595,28 @@ dialog::backdrop{border-radius:27px;clip-path:inset(0 round 27px);-webkit-clip-p
 .photo-chip.favorites-chip.active svg{fill:#ff6b95;stroke:#ff6b95;color:#ff6b95}
 .photo-chip.favorites-chip.active em{color:rgba(255,168,192,.85)}
 .photos-toolbar-right{display:flex;align-items:center;gap:7px;margin-left:auto;flex:none}
-.photos-resume{max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:7px 12px;border:1px solid rgba(255,255,255,.22);border-radius:999px;background:rgba(255,255,255,.08);color:rgba(255,255,255,.82);font:inherit;font-size:9.5px;cursor:pointer;transition:background .18s,border-color .18s}
-.photos-resume:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.4)}
 .photos-sort{display:flex;align-items:center;gap:6px;padding:4px 4px 4px 10px;border:1px solid rgba(255,255,255,.12);border-radius:999px;background:rgba(255,255,255,.045);color:rgba(255,255,255,.45);font-size:9px;letter-spacing:.4px;text-transform:uppercase}
 .photos-sort select{appearance:none;padding:4px 21px 4px 7px;border:0;border-radius:999px;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m7 10 5 5 5-5' fill='none' stroke='%23ffffff88' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 4px center/12px;color:rgba(255,255,255,.8);font:inherit;font-size:9.5px;letter-spacing:.2px;text-transform:none;cursor:pointer;outline:none}
 .photos-sort select option{background:#222;color:#fff}
+.photos-select-toggle{display:flex;align-items:center;gap:6px;height:33px;padding:0 13px;border:1px solid rgba(255,255,255,.16);border-radius:999px;background:rgba(255,255,255,.055);color:rgba(255,255,255,.8);font:inherit;font-size:10px;font-weight:600;letter-spacing:.2px;cursor:pointer;transition:background .18s,border-color .18s,color .18s,box-shadow .18s}
+.photos-select-toggle:hover{background:rgba(255,255,255,.13);border-color:rgba(255,255,255,.32);color:#fff}
+.photos-select-toggle.active{border-color:rgba(96,158,255,.72);background:linear-gradient(145deg,rgba(74,140,255,.34),rgba(74,140,255,.13));color:#fff;box-shadow:0 0 14px rgba(74,140,255,.25),inset 0 1px 0 rgba(255,255,255,.28)}
+.photos-select-actions{display:flex;align-items:center;gap:5px}
+.photos-add-wrap{position:relative;display:flex}
+.photos-add-menu{position:absolute;z-index:70;top:calc(100% + 9px);right:0;width:246px;padding:6px;border:1px solid rgba(255,255,255,.18);border-radius:16px;background:linear-gradient(150deg,rgba(48,48,53,.99),rgba(23,23,26,.995));box-shadow:0 22px 50px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,.14);backdrop-filter:blur(26px) saturate(140%);animation:photos-panel-in .18s cubic-bezier(.2,.8,.2,1)}
+.photos-add-menu button{display:flex;align-items:center;gap:9px;width:100%;padding:8px;border:0;border-radius:11px;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer;transition:background .16s}
+.photos-add-menu button:hover{background:rgba(255,255,255,.1)}
+.photos-add-icon{display:grid;place-items:center;width:31px;height:31px;flex:none;border:1px solid rgba(255,255,255,.16);border-radius:10px;background:rgba(255,255,255,.06);color:rgba(255,255,255,.82)}
+.photos-add-icon svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.photos-add-menu strong{display:block;font-size:10.5px;font-weight:620}
+.photos-add-menu small{display:block;margin-top:2px;font-size:8.5px;line-height:1.35;color:var(--muted)}
+.photo-delete-action{color:#ffc6c1;border-color:rgba(255,138,128,.3);background:linear-gradient(145deg,rgba(214,74,64,.28),rgba(214,74,64,.11))}
+.photo-delete-action:hover{background:rgba(214,74,64,.42);border-color:rgba(255,152,142,.5);color:#fff}
+.icon-button:disabled{opacity:.36;pointer-events:none}
+.photos-shell.select-mode .photos-search,
+.photos-shell.select-mode #photosSlideshowTop,
+.photos-shell.select-mode #photosSettingsButton,
+.photos-shell.select-mode .photos-sort{display:none!important}
 .photos-summary{flex:none;display:flex;align-items:baseline;gap:14px;padding:0 4px 10px;color:rgba(255,255,255,.5);font-size:9.5px}
 .photos-summary>span:first-child{color:rgba(255,255,255,.72);font-weight:560}
 .photos-summary-hint{margin-left:auto;color:rgba(255,255,255,.3)}
@@ -625,6 +642,14 @@ dialog::backdrop{border-radius:27px;clip-path:inset(0 round 27px);-webkit-clip-p
 .photo-fav-toggle svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .photo-fav-toggle.is-favorite{opacity:1;transform:none;border-color:rgba(255,107,149,.55);background:rgba(24,12,17,.72);color:#ff6b95}
 .photo-fav-toggle.is-favorite svg{fill:#ff6b95;stroke:#ff6b95}
+.photo-select-check{position:absolute;top:8px;left:8px;z-index:3;display:none;place-items:center;width:23px;height:23px;border:1.6px solid rgba(255,255,255,.82);border-radius:50%;background:rgba(10,10,10,.48);color:transparent;pointer-events:none;box-shadow:0 2px 7px rgba(0,0,0,.35);transition:background .16s,border-color .16s,color .16s}
+.photo-select-check svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.photos-shell.select-mode .photo-select-check{display:grid}
+.photos-shell.select-mode .photo-fav-toggle,
+.photos-shell.select-mode .photo-badge{display:none!important}
+.photo-cell.is-selected .photo-select-check{background:#0a84ff;border-color:#0a84ff;color:#fff;box-shadow:0 0 0 2px rgba(10,132,255,.25),0 3px 10px rgba(0,0,0,.4)}
+.photo-cell.is-selected .photo-card{border-color:rgba(96,160,255,.9);box-shadow:0 0 0 2px rgba(96,160,255,.5),0 12px 28px rgba(0,0,0,.3)}
+.photo-cell.is-selected .photo-card-shade{opacity:1}
 .photo-card.last-viewed::after{position:absolute;inset:0;border:2px solid rgba(255,255,255,.8);border-radius:inherit;content:"";pointer-events:none;box-shadow:inset 0 0 22px rgba(255,255,255,.16)}
 .photo-card.thumb-error{background:linear-gradient(150deg,rgba(255,255,255,.04),rgba(255,255,255,.015))}
 .photo-card.thumb-error::before{position:absolute;inset:0;display:grid;place-items:center;content:"Preview unavailable";color:rgba(255,255,255,.34);font-size:9px;letter-spacing:.3px}
