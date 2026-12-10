@@ -13,6 +13,7 @@ const title = $('viewerTitle');
 const subtitle = $('viewerSubtitle');
 const infoButton = $('infoButton');
 const editButton = $('editButton');
+const rotateButton = $('rotateButton');
 const infoPanel = $('viewerInfo');
 const infoBody = $('infoBody');
 const infoName = $('infoName');
@@ -51,6 +52,7 @@ const state = {
   metadata: null,
   metadataPath: '',
   zoom: 1,
+  rotation: 0,
   panX: 0,
   panY: 0,
   panDrag: null,
@@ -63,6 +65,7 @@ let editor = null;
 let prefetchTimer = 0;
 let loadingTimer = 0;
 const preloadedImages = new Map();
+const rotations = new Map();
 const isEditing = () => Boolean(editor && editor.isOpen());
 
 /* ------------------------------------------------------------------ */
@@ -254,6 +257,8 @@ async function showPhoto(index) {
   if (!ok) { hideLoading(); showImageError(); return; }
 
   image.src = url;
+  state.rotation = rotations.get(path) || 0;
+  applyRotation();
   try { await image.decode(); } catch {}
   if (token !== state.loadToken) return;
 
@@ -356,6 +361,47 @@ function resetZoom() {
   state.panX = 0;
   state.panY = 0;
   applyTransform();
+}
+
+/* ------------------------------------------------------------------ */
+/* Rotation (view only, the editor saves it permanently)              */
+/* ------------------------------------------------------------------ */
+
+function limitFrom(styleValue, fallback) {
+  const parsed = Number.parseFloat(styleValue);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+// A 90°/270° turn swaps the visual width and height, so the fit limits the
+// stylesheet gives the <img> have to be swapped as well. Reading them back
+// from the computed style keeps the responsive margins intact.
+function applyRotation() {
+  const angle = ((state.rotation % 360) + 360) % 360;
+  state.rotation = angle;
+  image.style.transform = angle ? `rotate(${angle}deg)` : '';
+  image.style.maxWidth = '';
+  image.style.maxHeight = '';
+  if (angle === 90 || angle === 270) {
+    const computed = getComputedStyle(image);
+    const narrow = window.matchMedia('(max-width: 640px)').matches;
+    const widthLimit = limitFrom(computed.maxWidth, imageWrap.clientWidth - (narrow ? 28 : 92));
+    const heightLimit = limitFrom(computed.maxHeight, imageWrap.clientHeight - 36);
+    image.style.maxWidth = `${Math.max(1, heightLimit)}px`;
+    image.style.maxHeight = `${Math.max(1, widthLimit)}px`;
+  }
+  if (rotateButton) {
+    const rotated = angle !== 0;
+    rotateButton.classList.toggle('active', rotated);
+    rotateButton.setAttribute('aria-pressed', String(rotated));
+  }
+}
+
+function rotatePhoto(direction = 'right') {
+  if (!state.current || isEditing()) return;
+  state.rotation = ((state.rotation + (direction === 'left' ? -90 : 90)) % 360 + 360) % 360;
+  rotations.set(state.current, state.rotation);
+  setZoom(1);
+  applyRotation();
 }
 
 /* ------------------------------------------------------------------ */
@@ -644,8 +690,8 @@ function updateFullscreenUi(active) {
   fullscreenButton.title = state.fullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)';
   fullscreenButton.setAttribute('aria-label', state.fullscreen ? 'Exit fullscreen' : 'Fullscreen');
   fullscreenButton.innerHTML = state.fullscreen
-    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4m11-5v5h5M4 15h5v5m11-5h-5v5"/></svg>'
-    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></svg>';
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M8.5 3.75a.75.75 0 0 0-1.5 0v2.5c0 .41-.34.75-.75.75h-2.5a.75.75 0 0 0 0 1.5h2.5c1.24 0 2.25-1 2.25-2.25v-2.5Zm0 16.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 0-.75-.75h-2.5a.75.75 0 0 1 0-1.5h2.5c1.24 0 2.25 1 2.25 2.25v2.5ZM16.25 3a.75.75 0 0 0-.75.75v2.5c0 1.24 1 2.25 2.25 2.25h2.5a.75.75 0 0 0 0-1.5h-2.5a.75.75 0 0 1-.75-.75v-2.5a.75.75 0 0 0-.75-.75Zm-.75 17.25a.75.75 0 0 0 1.5 0v-2.5c0-.41.34-.75.75-.75h2.5a.75.75 0 0 0 0-1.5h-2.5c-1.24 0-2.25 1-2.25 2.25v2.5Z"/></svg>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M4.5 5.75c0-.69.56-1.25 1.25-1.25h2a.75.75 0 0 0 0-1.5h-2A2.75 2.75 0 0 0 3 5.75v2a.75.75 0 0 0 1.5 0v-2Zm0 12.5c0 .69.56 1.25 1.25 1.25h2a.75.75 0 0 1 0 1.5h-2A2.75 2.75 0 0 1 3 18.25v-2a.75.75 0 0 1 1.5 0v2ZM18.25 4.5c.69 0 1.25.56 1.25 1.25v2a.75.75 0 0 0 1.5 0v-2A2.75 2.75 0 0 0 18.25 3h-2a.75.75 0 0 0 0 1.5h2Zm1.25 13.75c0 .69-.56 1.25-1.25 1.25h-2a.75.75 0 0 0 0 1.5h2A2.75 2.75 0 0 0 21 18.25v-2a.75.75 0 0 0-1.5 0v2Z"/></svg>';
 }
 
 async function toggleFullscreen() {
@@ -669,6 +715,7 @@ function wireEvents() {
   deleteButton.addEventListener('click', () => void trashCurrent());
   infoButton.addEventListener('click', () => toggleInfo());
   editButton.addEventListener('click', () => editor?.toggle());
+  rotateButton.addEventListener('click', event => rotatePhoto(event.shiftKey ? 'left' : 'right'));
   $('infoClose').addEventListener('click', () => toggleInfo(false));
   $('infoReveal').addEventListener('click', () => { if (state.current) playerApi.revealPhoto(state.current); });
   $('infoCopy').addEventListener('click', async () => {
@@ -748,6 +795,8 @@ function wireEvents() {
       case 'I': event.preventDefault(); void toggleInfo(); break;
       case 'e':
       case 'E': event.preventDefault(); editor?.toggle(); break;
+      case 'r':
+      case 'R': event.preventDefault(); rotatePhoto(event.shiftKey ? 'left' : 'right'); break;
       case 'f':
       case 'F': event.preventDefault(); void toggleFullscreen(); break;
       case 'h':
@@ -772,6 +821,12 @@ function wireEvents() {
   document.addEventListener('click', event => {
     if (state.infoOpen && !event.target.closest('#viewerInfo, #infoButton')) void toggleInfo(false);
   });
+
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => {
+      if (state.rotation === 90 || state.rotation === 270) applyRotation();
+    }).observe(imageWrap);
+  }
 }
 
 /* ------------------------------------------------------------------ */

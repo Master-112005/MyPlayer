@@ -155,7 +155,7 @@ function createVideoCard(item, index) {
     posterTargets.set(poster, { item, image: thumbnail, poster });
     posterObserver.observe(poster);
   }
-  poster.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg>';
+  poster.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M5 5.27c0-1.7 1.83-2.79 3.33-1.97l12.36 6.72a2.25 2.25 0 0 1 0 3.96L8.33 20.7A2.25 2.25 0 0 1 5 18.73V5.27Z"/></svg>';
   poster.prepend(thumbnail);
   const details = document.createElement('span');
   details.className = 'video-card-details';

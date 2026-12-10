@@ -477,7 +477,7 @@ function createFavoriteToggle(photo) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'photo-fav-toggle';
-  button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.2 4.9 13.3a4.6 4.6 0 0 1 6.5-6.5l.6.6.6-.6a4.6 4.6 0 0 1 6.5 6.5Z"/></svg>';
+  button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>';
   syncFavoriteToggle(button, photo);
   button.addEventListener('click', event => {
     // The card behind opens the viewer; the heart must only toggle favourites.
@@ -546,7 +546,7 @@ function createPhotoCard(photo, index) {
   const selectMark = document.createElement('span');
   selectMark.className = 'photo-select-check';
   selectMark.setAttribute('aria-hidden', 'true');
-  selectMark.innerHTML = '<svg viewBox="0 0 24 24"><path d="m5.5 12.4 4.3 4.3 8.7-9"/></svg>';
+  selectMark.innerHTML = '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
   cell.append(card, createFavoriteToggle(photo), selectMark);
   card.addEventListener('click', () => {
     if (state.selectMode) {
@@ -670,7 +670,7 @@ function renderFolders() {
   favoritesChip.setAttribute('role', 'tab');
   favoritesChip.setAttribute('aria-selected', String(state.favoritesOnly));
   favoritesChip.title = 'Show favourite photos only';
-  favoritesChip.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.2 4.9 13.3a4.6 4.6 0 0 1 6.5-6.5l.6.6.6-.6a4.6 4.6 0 0 1 6.5 6.5Z"/></svg><span>Favourites</span><em>${favoriteCount()}</em>`;
+  favoritesChip.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg><span>Favourites</span><em>${favoriteCount()}</em>`;
   favoritesChip.addEventListener('click', selectFavoritesFilter);
   photoFolderChips.append(favoritesChip);
 
@@ -698,7 +698,7 @@ function renderFolders() {
     remove.type = 'button';
     remove.title = 'Remove folder';
     remove.setAttribute('aria-label', `Remove ${folder}`);
-    remove.innerHTML = '<svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></svg>';
+    remove.innerHTML = '<svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="m4.4 4.55.07-.08a.75.75 0 0 1 .98-.07l.08.07L12 10.94l6.47-6.47a.75.75 0 1 1 1.06 1.06L13.06 12l6.47 6.47c.27.27.3.68.07.98l-.07.08a.75.75 0 0 1-.98.07l-.08-.07L12 13.06l-6.47 6.47a.75.75 0 0 1-1.06-1.06L10.94 12 4.47 5.53a.75.75 0 0 1-.07-.98l.07-.08-.07.08Z"/></svg>';
     remove.addEventListener('click', () => removeFolder(folder));
     row.append(name, remove);
     photoFolderList.append(row);
