@@ -1,4 +1,5 @@
 const { app, BrowserWindow, crashReporter, dialog, ipcMain, screen, shell } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -1498,6 +1499,196 @@ ipcMain.on('window-close', event => {
   window?.close();
 });
 ipcMain.on('window-minimize', event => BrowserWindow.fromWebContents(event.sender)?.minimize());
+
+// In-app updates. Only packaged (installed) builds can update themselves; a
+// development run from source simply skips this.
+let updateDialogOpen = false;
+let manualUpdateCheck = false;
+let checkingForUpdate = false;
+let updateReadyVersion = '';
+let updateStatus = { state: 'idle' };
+
+function sendUpdateStatus(status) {
+  updateStatus = status;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-status', status);
+}
+
+function showUpdateDialog(options) {
+  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
+}
+
+async function promptToDownloadUpdate(info) {
+  if (updateDialogOpen) return;
+  updateDialogOpen = true;
+  try {
+    const { response } = await showUpdateDialog({
+      type: 'info',
+      buttons: ['Download update', 'Later'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+      title: 'MyPlayer update',
+      message: `MyPlayer ${info.version} is available`,
+      detail: 'Download it now? MyPlayer keeps running while it downloads, then asks you to restart.'
+    });
+    // Do not await the download here: the restart prompt must be free to open
+    // as soon as `update-downloaded` fires.
+    if (response === 0) {
+      autoUpdater.downloadUpdate().catch(error => {
+        logStabilityEvent('update-download-error', { message: error?.message || String(error) });
+      });
+    }
+  } catch (error) {
+    logStabilityEvent('update-download-error', { message: error?.message || String(error) });
+  } finally {
+    updateDialogOpen = false;
+  }
+}
+
+async function promptToRestartForUpdate(info) {
+  if (updateDialogOpen) return;
+  updateDialogOpen = true;
+  try {
+    const { response } = await showUpdateDialog({
+      type: 'info',
+      buttons: ['Restart now', 'Later'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+      title: 'MyPlayer update ready',
+      message: `MyPlayer ${info.version} is ready to install`,
+      detail: 'Restart now to finish the update. If you choose Later, it installs the next time you quit.'
+    });
+    if (response === 0) setImmediate(() => autoUpdater.quitAndInstall(true, true));
+  } finally {
+    updateDialogOpen = false;
+  }
+}
+
+function setupAutoUpdater() {
+  if (!app.isPackaged) return;
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.logger = null;
+
+  autoUpdater.on('checking-for-update', () => {
+    if (manualUpdateCheck) sendUpdateStatus({ state: 'checking' });
+  });
+  autoUpdater.on('update-available', info => {
+    checkingForUpdate = false;
+    // Already downloaded this exact version (the user picked Later), so there
+    // is nothing to fetch again.
+    if (updateReadyVersion && info.version === updateReadyVersion) {
+      if (manualUpdateCheck) {
+        manualUpdateCheck = false;
+        sendUpdateStatus({ state: 'ready', version: info.version });
+      }
+      return;
+    }
+    updateReadyVersion = '';
+    if (manualUpdateCheck) {
+      sendUpdateStatus({ state: 'downloading', version: info.version, percent: 0 });
+      autoUpdater.downloadUpdate().catch(error => {
+        manualUpdateCheck = false;
+        sendUpdateStatus({ state: 'error', message: error?.message || String(error) });
+        logStabilityEvent('update-download-error', { message: error?.message || String(error) });
+      });
+      return;
+    }
+    if (updateStatus.state === 'ready') return;
+    void promptToDownloadUpdate(info);
+  });
+  autoUpdater.on('update-not-available', info => {
+    checkingForUpdate = false;
+    if (manualUpdateCheck) {
+      manualUpdateCheck = false;
+      sendUpdateStatus({ state: 'current', version: info?.version || app.getVersion() });
+    }
+  });
+  autoUpdater.on('download-progress', progress => {
+    if (manualUpdateCheck) {
+      sendUpdateStatus({
+        state: 'downloading',
+        percent: progress.percent,
+        transferred: progress.transferred,
+        total: progress.total
+      });
+    }
+  });
+  autoUpdater.on('update-downloaded', info => {
+    updateReadyVersion = info.version;
+    if (manualUpdateCheck) {
+      manualUpdateCheck = false;
+      sendUpdateStatus({ state: 'ready', version: info.version });
+      return;
+    }
+    void promptToRestartForUpdate(info);
+  });
+  autoUpdater.on('error', error => {
+    checkingForUpdate = false;
+    if (manualUpdateCheck) {
+      manualUpdateCheck = false;
+      sendUpdateStatus({ state: 'error', message: error?.message || String(error) });
+    }
+    logStabilityEvent('update-error', { message: error?.message || String(error) });
+  });
+
+  // Check after the window opens so a slow network never delays startup.
+  setTimeout(() => {
+    if (checkingForUpdate || manualUpdateCheck || updateStatus.state === 'ready') return;
+    checkingForUpdate = true;
+    autoUpdater.checkForUpdates()
+      .catch(error => logStabilityEvent('update-check-error', { message: error?.message || String(error) }))
+      .finally(() => { checkingForUpdate = false; });
+  }, 4000);
+}
+
+ipcMain.handle('app-info', () => ({
+  version: app.getVersion(),
+  electron: process.versions.electron,
+  chrome: process.versions.chrome,
+  platform: process.platform,
+  arch: process.arch,
+  packaged: app.isPackaged
+}));
+ipcMain.handle('get-update-status', () => updateStatus);
+ipcMain.handle('check-for-updates', async event => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return { ok: false, reason: 'window' };
+  if (!app.isPackaged) {
+    sendUpdateStatus({ state: 'dev' });
+    return { ok: false, reason: 'dev' };
+  }
+  if (updateReadyVersion) {
+    sendUpdateStatus({ state: 'ready', version: updateReadyVersion });
+    return { ok: true, ready: true };
+  }
+  if (checkingForUpdate) {
+    manualUpdateCheck = true;
+    sendUpdateStatus({ state: 'checking' });
+    return { ok: true, alreadyChecking: true };
+  }
+  manualUpdateCheck = true;
+  checkingForUpdate = true;
+  sendUpdateStatus({ state: 'checking' });
+  try {
+    await autoUpdater.checkForUpdates();
+    return { ok: true };
+  } catch (error) {
+    checkingForUpdate = false;
+    if (manualUpdateCheck) {
+      manualUpdateCheck = false;
+      sendUpdateStatus({ state: 'error', message: error?.message || String(error) });
+    }
+    return { ok: false, reason: 'error' };
+  }
+});
+ipcMain.handle('install-update', event => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+  setImmediate(() => autoUpdater.quitAndInstall(true, true));
+  return true;
+});
+
 app.whenReady().then(async () => {
   logStabilityEvent('startup', { crashDumpDirectory: app.getPath('crashDumps') });
   void prunePhotoCache();
@@ -1505,6 +1696,7 @@ app.whenReady().then(async () => {
   if (startupFileType === 'video') createVideoWindow(startupFilePath, path.basename(startupFilePath));
   else if (startupFileType === 'image') createPhotoWindow(await photoOpenPayload(startupFilePath));
   else createWindow(launchMode);
+  setupAutoUpdater();
 });
 app.on('before-quit', () => {
   musicFolderWatcher?.close();

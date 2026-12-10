@@ -95,6 +95,15 @@ contextBridge.exposeInMainWorld('player', {
     return () => ipcRenderer.removeListener('video-window-shown', listener);
   },
   setAppMode: mode => ipcRenderer.invoke('set-app-mode', mode),
+  getAppInfo: () => ipcRenderer.invoke('app-info'),
+  checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
+  installUpdate: () => ipcRenderer.invoke('install-update'),
+  getUpdateStatus: () => ipcRenderer.invoke('get-update-status'),
+  onUpdateStatus: callback => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('update-status', listener);
+    return () => ipcRenderer.removeListener('update-status', listener);
+  },
   getMiniMode: () => ipcRenderer.invoke('get-mini-mode'),
   setMiniMode: mini => ipcRenderer.invoke('set-mini-mode', mini),
   close: () => ipcRenderer.send('window-close'),

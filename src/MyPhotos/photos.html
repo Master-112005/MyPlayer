@@ -91,6 +91,21 @@
           <strong>Every photo format</strong>
           <small>JPG · PNG · GIF · WebP · AVIF · BMP · ICO · SVG · TIFF · HEIC/HEIF · DNG · Apple ProRAW · CR2/CR3 · NEF · ARW · ORF · RW2 · RAF · PEF · SRW and more. Apple Photos libraries are read from their originals folder.</small>
         </div>
+        <details class="about-group" id="aboutGroup">
+          <summary class="photos-settings-row about-summary">
+            <span class="settings-icon"><svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2.25a9.75 9.75 0 1 1 0 19.5 9.75 9.75 0 0 1 0-19.5ZM12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm0 6.25a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-1.5 0V11a.75.75 0 0 1 .75-.75Zm0-3.25a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/></svg></span>
+            <span><strong>About</strong><small>Version and updates</small></span>
+            <span class="settings-chevron"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M4.22 8.47c.3-.3.77-.3 1.06 0L12 15.19l6.72-6.72a.75.75 0 1 1 1.06 1.06l-7.25 7.25c-.3.3-.77.3-1.06 0L4.22 9.53a.75.75 0 0 1 0-1.06Z"/></svg></span>
+          </summary>
+          <div class="about-body">
+            <div class="about-version"><span>MyPlayer</span><strong id="aboutVersion">&hellip;</strong></div>
+            <p class="about-note">Local music, video and photo apps. Your media never leaves this device.</p>
+            <div class="about-meta" id="aboutMeta"></div>
+            <button class="settings-action about-check" id="checkUpdateButton" type="button">Check for updates</button>
+            <div class="update-progress" id="updateProgress" role="progressbar" aria-label="Update progress" aria-valuemin="0" aria-valuemax="100" hidden><div class="update-progress-fill" id="updateProgressFill"></div></div>
+            <p class="update-status" id="updateStatus" aria-live="polite"></p>
+          </div>
+        </details>
       </section>
 
       <div class="photos-toolbar">
@@ -152,6 +167,7 @@
     </div>
   </main>
   <script src="../utilities/scroll-fade.js"></script>
+  <script src="../utilities/about.js"></script>
   <script type="module" src="photos.js"></script>
 </body>
 </html>

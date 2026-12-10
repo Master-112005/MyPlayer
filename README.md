@@ -134,7 +134,7 @@ The build is unsigned. Signing can be enabled by configuring electron-builder's 
 
 MyPlayer is one Electron application with three renderer entry points:
 
-- `src/utilities/main.cjs` — the main process: app lifecycle, frameless windows, single-instance file opening, IPC, folder scanning and watching, photo decoding and cache, cinema settings and resume positions, mini-player window mode and a local stability log.
+- `src/utilities/main.cjs` — the main process: app lifecycle, frameless windows, file-association startup, IPC, folder scanning and watching, photo decoding and cache, cinema settings and resume positions, in-app update checks, mini-player window mode and a local stability log.
 - `src/utilities/preload.cjs` — a context-isolated `window.player` API exposed through `contextBridge`. Renderers never get Node.js access directly.
 - `src/utilities/mode.js`, `scroll-fade.js`, `styles.css` — shared mode flag, scroll behaviour and the 140 KB liquid-glass design system.
 
@@ -164,6 +164,8 @@ Everything lives under `%APPDATA%\MyPlayer`:
 - `stability.log` — renderer and process crash notes, capped at 2 MB.
 - Crashpad dumps, kept locally and never uploaded (`uploadToServer: false`).
 
+The updater caches downloaded installers in `%LOCALAPPDATA%\myplayer-updater`.
+
 Recommendations and search run locally. The apps do not call home, require an account or send analytics.
 
 ## Releases
@@ -183,6 +185,16 @@ git push
 ```
 
 The workflow does nothing when the version has not changed, so ordinary commits can be pushed safely.
+
+### In-app updates
+
+Installed builds use `electron-updater` to look for a newer GitHub release a few seconds after startup. When one exists it asks whether to download; when the download finishes it asks whether to restart and install. Choosing **Later** installs the update the next time the app quits, and your library, playlists and settings are kept. Running from source (`npm start`) never checks, because only a packaged install can replace itself.
+
+Every app also has **Settings → About**, which shows the installed version and platform and has a **Check for updates** button. A progress bar there shows the search, then the download percentage, and turns into **Restart & install** when the update is ready.
+
+The workflow publishes `latest.yml` and the installer's `.blockmap` next to the installer. `latest.yml` tells the app which version is current, and the blockmap lets it download only the changed parts instead of the full ~160 MB each time.
+
+Updates use the same unsigned installer, so Windows SmartScreen may still warn during the install step until the build is code-signed.
 
 ## Troubleshooting
 

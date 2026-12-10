@@ -210,7 +210,12 @@ jobs:
           $version = "${{ steps.version.outputs.version }}"
           $tag = "v$version"
           $installer = "dist/MyPlayer-Setup-$version.exe"
-          gh release create $tag $installer "dist/SHA256SUMS.txt" `
+          # latest.yml drives the in-app updater; the blockmap enables deltas.
+          $assets = @($installer, "dist/SHA256SUMS.txt")
+          if (Test-Path "dist/latest.yml") { $assets += "dist/latest.yml" }
+          $blockmap = "dist/MyPlayer-Setup-$version.exe.blockmap"
+          if (Test-Path $blockmap) { $assets += $blockmap }
+          gh release create $tag $assets `
             --title "MyPlayer $version" `
             --generate-notes `
             --target "$env:GITHUB_SHA"
