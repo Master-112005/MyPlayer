@@ -23,10 +23,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -88,10 +88,10 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -118,6 +118,8 @@ jobs:
             Write-Host "No release for $tag yet. It will be built and published."
             Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Publishing $tag."
           }
+          # gh release view exits 1 when the release is missing; do not let that become the step result.
+          exit 0
 
       - name: Set up the MSVC toolchain
         if: steps.check.outputs.exists == 'false'
