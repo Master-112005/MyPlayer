@@ -20,6 +20,24 @@ Run `npm run dist`. The command builds the native MPV addon first, then writes t
 
 The bundled MPV/FFmpeg build has separate third-party licensing terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+## Releases
+
+`.github/workflows/release.yml` runs on every push and pull request:
+
+1. **Verify** installs dependencies, applies the dependency patch, checks the JavaScript syntax, confirms the required files exist, and ensures `package.json` and `package-lock.json` share one version.
+2. On `main`, **Build and release** compares that version with the existing `v<version>` release. If it already exists, nothing is published. Otherwise the workflow downloads libmpv, builds the native player addon and the NSIS installer, and publishes a GitHub release with `MyPlayer-Setup-<version>.exe` and a SHA-256 checksum.
+
+To publish a new release, bump the version and push to `main`:
+
+```powershell
+npm version patch --no-git-tag-version
+git add package.json package-lock.json
+git commit -m "Release 1.4.4"
+git push
+```
+
+`electron-mpv-video` is installed from `vendor/electron-mpv-video-0.1.1.tgz`. The two releases published to npm are inconsistent with each other, so this known-good patched build keeps clean installs and CI reproducible. Keep the patch in `scripts/patch-mpv-tracks.cjs` when changing that dependency.
+
 ## Source layout
 
 - `src/MyMusic/` contains `music.html` and `music.js` for the MyMusic home page and library/player logic.

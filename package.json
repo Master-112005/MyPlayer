@@ -1,6 +1,6 @@
 {
   "name": "myplayer",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "A black and white Liquid Glass desktop music, video and photo player",
   "main": "src/utilities/main.cjs",
   "author": "MyPlayer",
@@ -17,7 +17,7 @@
     "dist": "electron-builder --win nsis"
   },
   "dependencies": {
-    "electron-mpv-video": "^0.1.1",
+    "electron-mpv-video": "file:vendor/electron-mpv-video-0.1.1.tgz",
     "exifr": "^7.1.3",
     "heic-decode": "^2.1.0",
     "music-metadata": "^11.9.0",
