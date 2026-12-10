@@ -458,7 +458,7 @@ function createWindow(mode) {
   const cinema = mode === 'cinema';
   const photos = mode === 'photos';
   const dimensions = cinema
-    ? { width: 840, height: 720, minWidth: 744, minHeight: 600, maxWidth: 1320, maxHeight: 1020 }
+    ? { width: 1000, height: 720, minWidth: 640, minHeight: 520, maxWidth: 1500, maxHeight: 1100 }
     : photos
       ? { width: 1000, height: 720, minWidth: 640, minHeight: 520, maxWidth: 1500, maxHeight: 1100 }
       : { width: 350, height: 600, minWidth: 320, minHeight: 550, maxWidth: 430, maxHeight: 740 };
@@ -1407,7 +1407,7 @@ ipcMain.handle('set-window-fullscreen', (event, fullscreen) => {
 ipcMain.handle('get-window-fullscreen', event => Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && mainWindow.isFullScreen()));
 ipcMain.handle('set-app-mode', (_event, mode) => {  const presets = {
     music: { width: 350, height: 600, minWidth: 320, minHeight: 550, maxWidth: 430, maxHeight: 740, title: 'MyMusic' },
-    cinema: { width: 840, height: 720, minWidth: 744, minHeight: 600, maxWidth: 1320, maxHeight: 1020, title: 'MyCinema' },
+    cinema: { width: 1000, height: 720, minWidth: 640, minHeight: 520, maxWidth: 1500, maxHeight: 1100, title: 'MyCinema' },
     photos: { width: 1000, height: 720, minWidth: 640, minHeight: 520, maxWidth: 1500, maxHeight: 1100, title: 'MyPhotos' }
   };
   const preset = presets[mode];

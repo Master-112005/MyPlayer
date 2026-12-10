@@ -1,9 +1,9 @@
 {
   "name": "myplayer",
-  "version": "1.4.4",
+  "version": "1.4.5",
   "description": "A black and white Liquid Glass desktop music, video and photo player",
   "main": "src/utilities/main.cjs",
-  "author": "MyPlayer",
+  "author": "RAKESH",
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron . --player=music",
