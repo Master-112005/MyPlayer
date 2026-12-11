@@ -298,27 +298,7 @@ $('cinemaSettings').addEventListener('click', () => {
   const open = cinemaSettingsPanel.classList.toggle('hidden');
   $('cinemaSettings').setAttribute('aria-expanded', String(!open));
 });
-const cinemaVolumeBoostToggle = $('cinemaVolumeBoostToggle');
 const cinemaTapToggle = $('cinemaTapToggle');
-const cinemaVolumeWarning = $('cinemaVolumeWarning');
-async function saveCinemaVolumeBoost(enabled) {
-  try {
-    if (!await window.player.setCinemaVolumeBoost(enabled)) throw new Error('save failed');
-    cinemaVolumeBoostToggle.checked = enabled;
-  } catch {
-    cinemaVolumeBoostToggle.checked = !enabled;
-    setStatus('Could not save the volume setting. Try again.');
-  }
-}
-cinemaVolumeBoostToggle.addEventListener('change', () => {
-  if (cinemaVolumeBoostToggle.checked) {
-    cinemaVolumeBoostToggle.checked = false;
-    if (!cinemaVolumeWarning.open) cinemaVolumeWarning.showModal();
-  } else void saveCinemaVolumeBoost(false);
-});
-cinemaVolumeWarning.addEventListener('close', () => {
-  if (cinemaVolumeWarning.returnValue === 'enable') void saveCinemaVolumeBoost(true);
-});
 cinemaTapToggle.addEventListener('change', async () => {
   const enabled = cinemaTapToggle.checked;
   if (await window.player.setCinemaTapToggle(enabled)) return;
@@ -349,9 +329,6 @@ shell.classList.toggle('cinema-mode', mode === 'cinema');
 shell.classList.remove('launcher-mode');
 cinemaView.classList.toggle('hidden', mode !== 'cinema');
 if (mode === 'cinema') {
-  window.player.getCinemaVolumeBoost().then(enabled => { cinemaVolumeBoostToggle.checked = Boolean(enabled); }).catch(() => {
-    setStatus('Could not load the volume setting. Standard 100% limit is active.');
-  });
   window.player.getCinemaTapToggle().then(enabled => { cinemaTapToggle.checked = Boolean(enabled); }).catch(() => {
     setStatus('Could not load the video tap setting.');
   });

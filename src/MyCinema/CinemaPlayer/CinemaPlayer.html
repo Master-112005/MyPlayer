@@ -40,6 +40,10 @@
           <button type="button" role="option" data-value="1.5">Subtitle size extra large</button>
         </div>
       </div>
+      <div class="setting-control setting-toggle-row">
+        <span class="setting-label"><strong>Volume above 100%</strong><small>Boost up to 200% · may distort audio</small></span>
+        <label class="setting-switch"><input id="volumeBoostToggle" type="checkbox" role="switch" aria-label="Allow volume above 100 percent"><span></span></label>
+      </div>
     </section>
     <div class="track-menu auto-hide hidden" id="trackMenu" role="menu" aria-label="Track choices"></div>
     <button class="glass resume-prompt hidden" id="resumePrompt" type="button" aria-label="Continue playback"></button>
@@ -55,6 +59,18 @@
     <div class="keyboard-status" id="keyboardStatus" role="status" aria-live="polite"></div>
     <div class="error hidden" id="error" role="status"></div>
   </main>
+  <dialog class="volume-warning" id="volumeWarning" aria-labelledby="volumeWarningTitle" aria-describedby="volumeWarningText">
+    <form method="dialog">
+      <svg class="volume-warning-icon" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5 45 42H3L24 5Z" fill="rgba(255,196,61,.18)" stroke="#ffc43d" stroke-width="2.5" stroke-linejoin="round"/><path d="M24 17v12" stroke="#ffd166" stroke-width="3.5" stroke-linecap="round"/><circle cx="24" cy="35" r="1.8" fill="#ffd166"/></svg>
+      <span class="volume-warning-kicker">Volume boost</span>
+      <h2 id="volumeWarningTitle">Enable volume up to 200%?</h2>
+      <p id="volumeWarningText">Volume above 100% can cause distortion and may damage your laptop speakers or connected audio equipment. Use it carefully and keep the volume low when testing.</p>
+      <div class="volume-warning-actions">
+        <button value="cancel">Cancel</button>
+        <button class="volume-warning-enable" value="enable">Enable 200%</button>
+      </div>
+    </form>
+  </dialog>
   <script src="../../utilities/scroll-fade.js"></script>
   <script type="module" src="CinemaPlayer.js"></script>
 </body>

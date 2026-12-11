@@ -306,7 +306,6 @@ input[type=range]:hover::-webkit-slider-thumb,input[type=range]:focus::-webkit-s
 .player-back-button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .mini-mode .artwork .visualizer{left:8%;bottom:8%;width:84%;height:24%}
 .artwork-wrap::after{inset:-7px;padding:calc(4px + var(--artwork-edge-wobble,0)*2px);border-radius:26px;background:conic-gradient(from var(--artwork-flow-angle,0deg),rgba(var(--artwork-rgb,255,255,255),.72) 0deg,rgba(var(--artwork-rgb,255,255,255),.84) 62deg,rgba(var(--artwork-rgb,255,255,255),.68) 145deg,rgba(var(--artwork-rgb,255,255,255),.82) 226deg,rgba(var(--artwork-rgb,255,255,255),1) 282deg,rgba(var(--artwork-rgb,255,255,255),.88) 316deg,rgba(var(--artwork-rgb,255,255,255),.72) 360deg);opacity:calc(.68 + var(--artwork-edge-energy,0)*.32);filter:drop-shadow(0 0 calc(7px + var(--artwork-edge-energy,0)*14px) rgba(var(--artwork-rgb,255,255,255),.98))}
-.cinema-volume-setting .settings-switch{cursor:pointer}
 .cinema-folder-group{position:relative;width:100%}
 .cinema-folder-group>summary{position:relative;min-width:0;padding-right:43px;cursor:pointer;list-style:none}
 .cinema-folder-group>summary::-webkit-details-marker{display:none}
@@ -316,17 +315,6 @@ input[type=range]:hover::-webkit-slider-thumb,input[type=range]:focus::-webkit-s
 .cinema-folder-add-action{position:absolute;top:10px;right:44px;display:none;z-index:1}
 .cinema-folder-group[open]>.cinema-folder-add-action{display:block}
 .cinema-folder-options{display:flex;flex-direction:column;gap:6px;padding:7px 5px 2px}
-.cinema-volume-warning{width:min(360px,calc(100% - 32px));max-width:none;padding:22px;border:1px solid rgba(255,255,255,.24);border-radius:23px;background:linear-gradient(145deg,rgba(47,47,47,.98),rgba(17,17,17,.98));box-shadow:0 22px 70px rgba(0,0,0,.62),inset 0 1px 0 rgba(255,255,255,.14);color:#f7f7f7;font:inherit;text-align:center}
-.cinema-volume-warning::backdrop{background:rgba(0,0,0,.58);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
-.cinema-volume-warning form{display:flex;flex-direction:column;align-items:center}
-.cinema-warning-icon{width:52px;height:52px;margin:0 0 9px;filter:drop-shadow(0 2px 12px rgba(255,196,61,.2))}
-.cinema-volume-warning .queue-kicker{color:rgba(255,255,255,.52);font-size:9px;letter-spacing:1.2px}
-.cinema-volume-warning h2{margin:8px 0 7px;font-size:17px;letter-spacing:-.35px}
-.cinema-volume-warning p{margin:0;color:rgba(255,255,255,.7);font-size:11px;line-height:1.55}
-.cinema-warning-actions{width:100%;display:flex;justify-content:center;gap:9px;margin-top:18px}
-.cinema-warning-actions button{min-height:36px;padding:0 14px;border:1px solid rgba(255,255,255,.17);border-radius:18px;background:rgba(255,255,255,.08);color:#fff;font:inherit;font-size:10px;cursor:pointer}
-.cinema-warning-actions .cinema-warning-enable{border-color:rgba(255,196,61,.45);background:rgba(255,196,61,.17);color:#ffe09a}
-.cinema-warning-actions button:hover{background:rgba(255,255,255,.15)}
 .player-add-playlist-button{flex:none;width:32px;height:32px;display:grid;place-items:center;padding:0;border:1px solid rgba(255,255,255,.1);border-radius:50%;background:rgba(255,255,255,.045);color:rgba(255,255,255,.76);cursor:pointer;transition:background .18s,border-color .18s,box-shadow .18s,transform .18s}
 .player-add-playlist-button:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.34);box-shadow:0 0 12px rgba(255,255,255,.14);transform:scale(1.06)}
 .player-add-playlist-button:active{transform:scale(.94)}
@@ -336,7 +324,7 @@ input[type=range]:hover::-webkit-slider-thumb,input[type=range]:focus::-webkit-s
 .playlist-dialog .playlist-choice.already-added small{color:rgba(255,255,255,.88)}
 .playlist-dialog .playlist-choices{overflow-y:auto;scrollbar-width:none;-ms-overflow-style:none;overscroll-behavior:contain}
 .playlist-dialog .playlist-choices::-webkit-scrollbar{display:none;width:0;height:0}
-.playlist-dialog,.cinema-volume-warning{overflow:hidden;background-clip:padding-box}
+.playlist-dialog{overflow:hidden;background-clip:padding-box}
 dialog::backdrop{border-radius:27px;clip-path:inset(0 round 27px);-webkit-clip-path:inset(0 round 27px)}
 .window-shell .player-content{transition:opacity .44s cubic-bezier(.16,1,.3,1),transform .54s cubic-bezier(.16,1,.3,1)}
 .topbar{transition:opacity .38s cubic-bezier(.16,1,.3,1),transform .46s cubic-bezier(.16,1,.3,1)}
@@ -380,7 +368,7 @@ dialog::backdrop{border-radius:27px;clip-path:inset(0 round 27px);-webkit-clip-p
 .mini-mode .mini-favorite-button svg{width:17px}
 
 /* Shared Apple-inspired glass treatment for music and in-app cinema controls. */
-.control-button,.volume-icon-bubble,.icon-button,.player-back-button,.player-add-playlist-button,.settings-action,.cinema-warning-actions button{
+.control-button,.volume-icon-bubble,.icon-button,.player-back-button,.player-add-playlist-button,.settings-action{
   -webkit-backdrop-filter:blur(18px) saturate(145%);
   backdrop-filter:blur(18px) saturate(145%);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 5px 16px rgba(0,0,0,.2);
@@ -759,6 +747,23 @@ dialog::backdrop{border-radius:27px;clip-path:inset(0 round 27px);-webkit-clip-p
 .update-progress.indeterminate .update-progress-fill{width:38%;animation:update-progress-slide 1.15s ease-in-out infinite}
 @keyframes update-progress-slide{0%{transform:translateX(-110%)}100%{transform:translateX(320%)}}
 .update-status{margin:0;min-height:12px;font-size:9px;line-height:1.45;color:var(--muted)}
+/* In-app update prompt (replaces the native Windows message box) */
+.update-dialog{width:min(372px,calc(100% - 32px));max-width:none;padding:22px;border:1px solid rgba(255,255,255,.24);border-radius:23px;background:linear-gradient(145deg,rgba(47,47,47,.98),rgba(17,17,17,.98));box-shadow:0 22px 70px rgba(0,0,0,.62),inset 0 1px 0 rgba(255,255,255,.14);color:#f7f7f7;font:inherit;text-align:center}
+.update-dialog::backdrop{background:rgba(0,0,0,.58);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.update-dialog form{display:flex;flex-direction:column;align-items:center}
+.update-dialog-icon{width:46px;height:46px;margin-bottom:10px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.2);border-radius:50%;background:rgba(255,255,255,.08);color:rgba(255,255,255,.9)}
+.update-dialog-icon svg{width:24px;height:24px}
+.update-kicker{color:rgba(255,255,255,.52);font-size:9px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase}
+.update-dialog h2{margin:8px 0 2px;font-size:16px;letter-spacing:-.35px}
+.update-version{font-size:12px;font-weight:600;color:rgba(255,255,255,.84)}
+.update-dialog p{margin:9px 0 0;color:rgba(255,255,255,.68);font-size:10.5px;line-height:1.55}
+.update-current{margin-top:7px;color:rgba(255,255,255,.42);font-size:9px}
+.update-dialog-actions{width:100%;display:flex;justify-content:center;gap:9px;margin-top:17px}
+.update-dialog-actions button{flex:1;min-height:36px;padding:0 14px;border:1px solid rgba(255,255,255,.17);border-radius:18px;background:rgba(255,255,255,.08);color:#fff;font:inherit;font-size:10px;cursor:pointer;transition:background .18s,border-color .18s}
+.update-dialog-actions button:hover{background:rgba(255,255,255,.15)}
+.update-dialog-actions .primary{border-color:rgba(255,255,255,.42);background:linear-gradient(145deg,rgba(255,255,255,.27),rgba(255,255,255,.13));font-weight:600}
+.update-dialog-actions .primary:hover{background:rgba(255,255,255,.26)}
+.update-dialog-actions button:focus-visible{outline:2px solid rgba(255,255,255,.7);outline-offset:2px}
 .home-settings{overflow-y:auto;scrollbar-width:none}
 .home-settings::-webkit-scrollbar{display:none;width:0;height:0}
 .cinema-settings{max-height:calc(100% - 74px);overflow-y:auto;scrollbar-width:none}

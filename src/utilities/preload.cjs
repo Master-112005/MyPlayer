@@ -99,6 +99,12 @@ contextBridge.exposeInMainWorld('player', {
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
   getUpdateStatus: () => ipcRenderer.invoke('get-update-status'),
+  respondToUpdatePrompt: (id, action) => ipcRenderer.invoke('update-prompt-response', id, action),
+  onUpdatePrompt: callback => {
+    const listener = (_event, prompt) => callback(prompt);
+    ipcRenderer.on('update-prompt', listener);
+    return () => ipcRenderer.removeListener('update-prompt', listener);
+  },
   onUpdateStatus: callback => {
     const listener = (_event, status) => callback(status);
     ipcRenderer.on('update-status', listener);

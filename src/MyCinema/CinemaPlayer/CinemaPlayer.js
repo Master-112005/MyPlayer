@@ -24,6 +24,7 @@ let fullscreenChanging = false;
 let playingState = null;
 let volumeLevel = Number($('volume').value) || 75;
 let volumeLimit = 100;
+let volumeBoostEnabled = false;
 let volumeSettingsReady;
 let previousVolumeLevel = volumeLevel;
 let muted = false;
@@ -435,11 +436,34 @@ function updateFullscreenUi(active) {
 window.player.onVideoFullscreenChanged(active => {
   updateFullscreenUi(active);
 });
+const volumeBoostToggle = $('volumeBoostToggle');
+const volumeWarning = $('volumeWarning');
 function setVolumeLimit(boostEnabled) {
-  volumeLimit = boostEnabled ? 200 : 100;
+  volumeBoostEnabled = Boolean(boostEnabled);
+  volumeLimit = volumeBoostEnabled ? 200 : 100;
+  volumeBoostToggle.checked = volumeBoostEnabled;
   $('volume').max = String(volumeLimit);
   if (volumeLevel > volumeLimit) setVolume(volumeLimit);
 }
+async function saveVolumeBoost(enabled) {
+  try {
+    if (!await window.player.setCinemaVolumeBoost(enabled)) throw new Error('save failed');
+    setVolumeLimit(enabled);
+  } catch {
+    volumeBoostToggle.checked = volumeBoostEnabled;
+    reportError('Could not save the volume setting. Try again.');
+  }
+}
+volumeBoostToggle.addEventListener('change', () => {
+  if (volumeBoostToggle.checked) {
+    volumeBoostToggle.checked = false;
+    volumeWarning.returnValue = '';
+    if (!volumeWarning.open) volumeWarning.showModal();
+  } else void saveVolumeBoost(false);
+});
+volumeWarning.addEventListener('close', () => {
+  if (volumeWarning.returnValue === 'enable') void saveVolumeBoost(true);
+});
 volumeSettingsReady = window.player.getCinemaVolumeBoost()
   .then(setVolumeLimit)
   .catch(() => setVolumeLimit(false));
@@ -549,6 +573,7 @@ document.addEventListener('click', event => {
   if (!event.target.closest('#playerSettings')) closeSubtitleSettingMenus();
 });
 document.addEventListener('keydown', event => {
+  if (document.querySelector('dialog[open]')) return;
   const target = event.target instanceof Element ? event.target : null;
   if ((target && target.closest('input,textarea,select,[contenteditable="true"],.setting-select,.setting-options')) || event.metaKey || event.shiftKey || event.ctrlKey && event.altKey) return;
   const key = event.key.toLowerCase();

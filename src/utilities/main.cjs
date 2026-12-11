@@ -1329,9 +1329,12 @@ ipcMain.handle('cinema-volume-boost-get', async event => {
   return cinemaVolumeBoostEnabled;
 });
 ipcMain.handle('cinema-volume-boost-set', async (event, enabled) => {
-  if (!mainWindow || event.sender !== mainWindow.webContents || typeof enabled !== 'boolean') return false;
+  const fromMain = mainWindow && event.sender === mainWindow.webContents;
+  const fromPlayer = videoWindow && !videoWindow.isDestroyed() && event.sender === videoWindow.webContents;
+  if ((!fromMain && !fromPlayer) || typeof enabled !== 'boolean') return false;
   if (!await saveCinemaSettings({ allowVolumeBoost: enabled })) return false;
   cinemaVolumeBoostEnabled = enabled;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cinema-volume-boost-changed', enabled);
   if (videoWindow && !videoWindow.isDestroyed()) videoWindow.webContents.send('cinema-volume-boost-changed', enabled);
   return true;
 });
@@ -1507,40 +1510,67 @@ let manualUpdateCheck = false;
 let checkingForUpdate = false;
 let updateReadyVersion = '';
 let updateStatus = { state: 'idle' };
+let pendingUpdatePrompt = null;
+let updatePromptCounter = 0;
+let updateDownloading = false;
+let updateDownloadPercent = 0;
 
 function sendUpdateStatus(status) {
   updateStatus = status;
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-status', status);
 }
 
-function showUpdateDialog(options) {
-  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
-  return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
+// Updates ask through a small in-app window instead of a native Windows
+// dialog. The renderer answers over IPC with "download", "install" or "later";
+// a closed window or five minutes of silence is treated as "later".
+function promptInAppUpdate(payload) {
+  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.webContents) return Promise.resolve('later');
+  if (pendingUpdatePrompt) pendingUpdatePrompt.finish('later');
+  const host = mainWindow;
+  const id = ++updatePromptCounter;
+  if (host.isMinimized()) host.restore();
+  host.show();
+  host.focus();
+  return new Promise(resolve => {
+    let timer;
+    const finish = action => {
+      if (pendingUpdatePrompt?.id === id) pendingUpdatePrompt = null;
+      clearTimeout(timer);
+      if (!host.isDestroyed()) host.removeListener('closed', onClosed);
+      resolve(action);
+    };
+    const onClosed = () => finish('later');
+    host.once('closed', onClosed);
+    timer = setTimeout(() => finish('later'), 5 * 60 * 1000);
+    pendingUpdatePrompt = { id, finish };
+    try {
+      host.webContents.send('update-prompt', { id, ...payload });
+    } catch {
+      finish('later');
+    }
+  });
 }
 
 async function promptToDownloadUpdate(info) {
   if (updateDialogOpen) return;
   updateDialogOpen = true;
   try {
-    const { response } = await showUpdateDialog({
-      type: 'info',
-      buttons: ['Download update', 'Later'],
-      defaultId: 0,
-      cancelId: 1,
-      noLink: true,
-      title: 'MyPlayer update',
-      message: `MyPlayer ${info.version} is available`,
-      detail: 'Download it now? MyPlayer keeps running while it downloads, then asks you to restart.'
+    const action = await promptInAppUpdate({
+      kind: 'available',
+      version: info.version,
+      currentVersion: app.getVersion()
     });
+    if (action !== 'download') return;
     // Do not await the download here: the restart prompt must be free to open
     // as soon as `update-downloaded` fires.
-    if (response === 0) {
-      autoUpdater.downloadUpdate().catch(error => {
-        logStabilityEvent('update-download-error', { message: error?.message || String(error) });
-      });
-    }
-  } catch (error) {
-    logStabilityEvent('update-download-error', { message: error?.message || String(error) });
+    sendUpdateStatus({ state: 'downloading', version: info.version, percent: 0 });
+    updateDownloading = true;
+    updateDownloadPercent = 0;
+    autoUpdater.downloadUpdate().catch(error => {
+      updateDownloading = false;
+      sendUpdateStatus({ state: 'error', message: error?.message || String(error) });
+      logStabilityEvent('update-download-error', { message: error?.message || String(error) });
+    });
   } finally {
     updateDialogOpen = false;
   }
@@ -1550,17 +1580,12 @@ async function promptToRestartForUpdate(info) {
   if (updateDialogOpen) return;
   updateDialogOpen = true;
   try {
-    const { response } = await showUpdateDialog({
-      type: 'info',
-      buttons: ['Restart now', 'Later'],
-      defaultId: 0,
-      cancelId: 1,
-      noLink: true,
-      title: 'MyPlayer update ready',
-      message: `MyPlayer ${info.version} is ready to install`,
-      detail: 'Restart now to finish the update. If you choose Later, it installs the next time you quit.'
+    const action = await promptInAppUpdate({
+      kind: 'downloaded',
+      version: info.version,
+      currentVersion: app.getVersion()
     });
-    if (response === 0) setImmediate(() => autoUpdater.quitAndInstall(true, true));
+    if (action === 'install') setImmediate(() => autoUpdater.quitAndInstall(true, true));
   } finally {
     updateDialogOpen = false;
   }
@@ -1589,14 +1614,16 @@ function setupAutoUpdater() {
     updateReadyVersion = '';
     if (manualUpdateCheck) {
       sendUpdateStatus({ state: 'downloading', version: info.version, percent: 0 });
+      updateDownloading = true;
+      updateDownloadPercent = 0;
       autoUpdater.downloadUpdate().catch(error => {
         manualUpdateCheck = false;
+        updateDownloading = false;
         sendUpdateStatus({ state: 'error', message: error?.message || String(error) });
         logStabilityEvent('update-download-error', { message: error?.message || String(error) });
       });
       return;
     }
-    if (updateStatus.state === 'ready') return;
     void promptToDownloadUpdate(info);
   });
   autoUpdater.on('update-not-available', info => {
@@ -1607,26 +1634,24 @@ function setupAutoUpdater() {
     }
   });
   autoUpdater.on('download-progress', progress => {
-    if (manualUpdateCheck) {
-      sendUpdateStatus({
-        state: 'downloading',
-        percent: progress.percent,
-        transferred: progress.transferred,
-        total: progress.total
-      });
-    }
+    updateDownloadPercent = progress.percent;
+    sendUpdateStatus({
+      state: 'downloading',
+      percent: progress.percent,
+      transferred: progress.transferred,
+      total: progress.total
+    });
   });
   autoUpdater.on('update-downloaded', info => {
     updateReadyVersion = info.version;
-    if (manualUpdateCheck) {
-      manualUpdateCheck = false;
-      sendUpdateStatus({ state: 'ready', version: info.version });
-      return;
-    }
+    updateDownloading = false;
+    manualUpdateCheck = false;
+    sendUpdateStatus({ state: 'ready', version: info.version });
     void promptToRestartForUpdate(info);
   });
   autoUpdater.on('error', error => {
     checkingForUpdate = false;
+    updateDownloading = false;
     if (manualUpdateCheck) {
       manualUpdateCheck = false;
       sendUpdateStatus({ state: 'error', message: error?.message || String(error) });
@@ -1663,6 +1688,14 @@ ipcMain.handle('check-for-updates', async event => {
     sendUpdateStatus({ state: 'ready', version: updateReadyVersion });
     return { ok: true, ready: true };
   }
+  if (updateDownloading) {
+    sendUpdateStatus({
+      state: 'downloading',
+      version: updateStatus.version || updateReadyVersion,
+      percent: updateDownloadPercent
+    });
+    return { ok: true, downloading: true };
+  }
   if (checkingForUpdate) {
     manualUpdateCheck = true;
     sendUpdateStatus({ state: 'checking' });
@@ -1682,6 +1715,13 @@ ipcMain.handle('check-for-updates', async event => {
     }
     return { ok: false, reason: 'error' };
   }
+});
+ipcMain.handle('update-prompt-response', (event, id, action) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+  const prompt = pendingUpdatePrompt;
+  if (!prompt || prompt.id !== id) return false;
+  prompt.finish(action === 'download' || action === 'install' ? action : 'later');
+  return true;
 });
 ipcMain.handle('install-update', event => {
   if (!mainWindow || event.sender !== mainWindow.webContents) return false;

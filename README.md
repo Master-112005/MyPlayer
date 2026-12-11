@@ -30,7 +30,7 @@ A video library and player built on libmpv with FFmpeg.
 - Thumbnail posters are generated from frames in the files themselves, lazily and two at a time, with a small in-memory cache.
 - Videos open in a separate frameless 16:9 player window with play/pause, seek, ±10 second buttons, volume, fullscreen and a continue-watching prompt.
 - Audio and subtitle track menus, including turning either off, plus saved subtitle position (top/bottom) and size.
-- Optional volume boost up to 200%, guarded by a warning, and an optional tap-to-pause mode on the video surface.
+- Optional volume boost up to 200%, guarded by a warning, chosen in the player's own settings panel, and an optional tap-to-pause mode on the video surface.
 - Resume positions are stored per file and skipped when a video is within the first or last ten seconds.
 - Keyboard: `Space` play/pause, `←`/`→` ±10s, `Ctrl+←/→` ±30s, `Alt+←/→` ±60s, `↑`/`↓` volume, `M` mute, `V` subtitle track, `B` audio track, `F` fullscreen, `Esc` leave fullscreen, `0`–`9` jump to 0–90%.
 
@@ -188,7 +188,7 @@ The workflow does nothing when the version has not changed, so ordinary commits 
 
 ### In-app updates
 
-Installed builds use `electron-updater` to look for a newer GitHub release a few seconds after startup. When one exists it asks whether to download; when the download finishes it asks whether to restart and install. Choosing **Later** installs the update the next time the app quits, and your library, playlists and settings are kept. Running from source (`npm start`) never checks, because only a packaged install can replace itself.
+Installed builds use `electron-updater` to look for a newer GitHub release a few seconds after startup. When one exists, a small in-app window asks whether to download; when the download finishes it asks whether to restart and install. Choosing **Later** installs the update the next time the app quits, and your library, playlists and settings are kept. Running from source (`npm start`) never checks, because only a packaged install can replace itself.
 
 Every app also has **Settings → About**, which shows the installed version and platform and has a **Check for updates** button. A progress bar there shows the search, then the download percentage, and turns into **Restart & install** when the update is ready.
 

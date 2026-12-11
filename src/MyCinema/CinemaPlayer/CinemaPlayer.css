@@ -139,3 +139,28 @@ html.fullscreen-mode mpv-video{border-radius:0}
 
 .keyboard-status{position:absolute;z-index:12;left:50%;top:16px;max-width:calc(100% - 32px);padding:8px 14px;transform:translate(-50%,-6px) scale(.96);border:1px solid rgba(255,255,255,.22);border-radius:16px;background:rgba(20,20,20,.72);box-shadow:0 8px 26px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.12);backdrop-filter:blur(22px) saturate(130%);-webkit-backdrop-filter:blur(22px) saturate(130%);color:#fff;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s}
 .keyboard-status.visible{transform:translate(-50%,0) scale(1);opacity:1}
+
+/* Volume boost toggle and warning inside the player settings */
+.setting-toggle-row{display:flex;align-items:center;gap:10px;height:46px;padding:0 3px}
+.setting-toggle-row .setting-label{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.setting-toggle-row strong{font-size:11.5px;font-weight:600}
+.setting-toggle-row small{font-size:9.5px;color:rgba(255,255,255,.55)}
+.setting-switch{position:relative;flex:none;width:38px;height:22px;display:block;cursor:pointer}
+.setting-switch input{position:absolute;inset:0;z-index:1;margin:0;opacity:0;cursor:pointer}
+.setting-switch span{position:absolute;inset:0;border:1px solid rgba(255,255,255,.18);border-radius:999px;background:rgba(255,255,255,.16);transition:background .18s,border-color .18s}
+.setting-switch span::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.35);transition:transform .18s}
+.setting-switch input:checked+span{border-color:rgba(255,255,255,.5);background:rgba(255,255,255,.62)}
+.setting-switch input:checked+span::after{transform:translateX(16px)}
+.setting-switch input:focus-visible+span{outline:2px solid rgba(255,255,255,.7);outline-offset:2px}
+.volume-warning{width:min(360px,calc(100% - 32px));max-width:none;padding:22px;border:1px solid rgba(255,255,255,.24);border-radius:23px;background:linear-gradient(145deg,rgba(47,47,47,.98),rgba(17,17,17,.98));box-shadow:0 22px 70px rgba(0,0,0,.62),inset 0 1px 0 rgba(255,255,255,.14);color:#f7f7f7;font:inherit;text-align:center}
+.volume-warning::backdrop{background:rgba(0,0,0,.58);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.volume-warning form{display:flex;flex-direction:column;align-items:center}
+.volume-warning-icon{width:52px;height:52px;margin:0 0 9px;filter:drop-shadow(0 2px 12px rgba(255,196,61,.2))}
+.volume-warning-kicker{color:rgba(255,255,255,.52);font-size:9px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase}
+.volume-warning h2{margin:8px 0 7px;font-size:17px;letter-spacing:-.35px}
+.volume-warning p{margin:0;color:rgba(255,255,255,.7);font-size:11px;line-height:1.55}
+.volume-warning-actions{width:100%;display:flex;justify-content:center;gap:9px;margin-top:18px}
+.volume-warning-actions button{min-height:36px;padding:0 14px;border:1px solid rgba(255,255,255,.17);border-radius:18px;background:rgba(255,255,255,.08);color:#fff;font:inherit;font-size:10px;cursor:pointer;transition:background .18s}
+.volume-warning-actions button:hover{background:rgba(255,255,255,.15)}
+.volume-warning-actions .volume-warning-enable{border-color:rgba(255,196,61,.45);background:rgba(255,196,61,.17);color:#ffe09a}
+.volume-warning-actions button:focus-visible{outline:2px solid rgba(255,255,255,.7);outline-offset:2px}
