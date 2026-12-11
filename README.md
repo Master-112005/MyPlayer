@@ -14,11 +14,11 @@ A library player that scans one music folder recursively and keeps up with chang
 - Home view with All Songs, Favourites, playlists and a **Recommendations** shelf. Each playlist has a name and a cover taken from its first track.
 - Search by song, artist, album, composer, genre, year or lyrics. Supports field filters (`artist:`, `album:`, `track:`, `genre:`, `year:`, `composer:`, `lyrics:`), quoted phrases, exclusions with `-`, and fuzzy matching for small typos.
 - Queue with play-next, reorder, remove and swipe gestures; Shuffle and Repeat All/One are stored between sessions.
-- Compact **mini player** (always on top) with artwork-coloured edges, a slide-out Up Next queue, volume and playback options. Toggle it with `F` or `I`.
-- Canvas visualiser behind the seek bar, driven by the Web Audio API.
+- Compact **mini player** (always on top) with a slide-out Up Next queue, volume and playback options. Toggle it with `F` or `I`.
+- Canvas visualiser behind the seek bar in the player, driven by the Web Audio API.
 - Remembers the last track and position, plus whether playback came from the whole library, a playlist or Recommendations, so reopening resumes that context.
 - Local recommendation engine (`recommendation.js`) built from plays, completion, skips, favourites and playlists combined with a TF-IDF content model and a transition graph. It also diversifies results so one artist or album cannot take over the list. Nothing leaves the machine.
-- Optional colour notes and artwork-coloured mini-player edges under **Settings → Add Colours**. The same panel chooses the music folder, refreshes the library and opens the Windows default-apps page.
+- The settings panel chooses the music folder, refreshes the library and opens the Windows default-apps page.
 
 **Audio formats:** MP3, M4A/AAC, WAV, FLAC, OGG, Opus, WMA, AIFF/AIF.
 

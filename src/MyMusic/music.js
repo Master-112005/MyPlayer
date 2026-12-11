@@ -9,8 +9,8 @@ const ui = {
   trackTitle: $('trackTitle'), trackArtist: $('trackArtist'), trackCount: $('trackCount'), libraryLabel: $('libraryLabel'),
   artwork: $('artwork'), artworkWrap: $('artworkWrap'), visualizer: $('visualizer'), queuePanel: $('queuePanel'), queueList: $('queueList'),
   toast: $('toast'), homeTitle: $('homeTitle'), homeShortcuts: $('homeShortcuts'), homeLibrary: $('homeLibrary'), sortToolbar: $('sortToolbar'), sortBy: $('sortBy'), sortPickerButton: $('sortPickerButton'), sortPickerValue: $('sortPickerValue'), sortPickerOptions: $('sortPickerOptions'), settingsView: $('settingsView'),
-  playlistGrid: $('playlistGrid'), homeSongCount: $('homeSongCount'), favoriteSongCount: $('favoriteSongCount'), recommendationSongCount: $('recommendationSongCount'), recommendationPreview: $('recommendationPreview'), recommendationsCard: $('recommendationsCard'), homeNotes: $('homeNotes'), colorNotesToggle: $('colorNotesToggle'), homeSearch: document.querySelector('.home-search'), homeSearchButton: $('homeSearchButton'), homeRefreshButton: $('homeRefreshButton'), homeCreatePlaylistButton: $('homeCreatePlaylistButton'), homeSettingsButton: $('homeSettingsButton'), homeHomeButton: $('homeHomeButton'), playlistBackButton: $('playlistBackButton'), homeCloseButton: $('homeCloseButton'), homeMinimizeButton: $('homeMinimizeButton'), settingsFolderButton: $('settingsFolderButton'), settingsRescanButton: $('settingsRescanButton'), defaultAudioButton: $('defaultAudioButton'),
-  allSongsCard: $('allSongsCard'), favoritesCard: $('favoritesCard'), playlistDialog: $('playlistDialog'), playlistForm: $('playlistForm'), miniEdgeColorToggle: $('miniEdgeColorToggle'), settingsColorToggle: $('settingsColorToggle'), settingsColorOptions: $('settingsColorOptions'), playlistMenuWrap: $('playlistMenuWrap'), playlistMenuButton: $('playlistMenuButton'), playlistMenu: $('playlistMenu'), playlistCoverGrid: $('playlistCoverGrid'), playlistMenuName: $('playlistMenuName'), playlistMenuSave: $('playlistMenuSave'), playlistMenuDelete: $('playlistMenuDelete'), recommendationsToggle: $('recommendationsToggle'),
+  playlistGrid: $('playlistGrid'), homeSongCount: $('homeSongCount'), favoriteSongCount: $('favoriteSongCount'), recommendationSongCount: $('recommendationSongCount'), recommendationPreview: $('recommendationPreview'), recommendationsCard: $('recommendationsCard'), homeNotes: $('homeNotes'), homeSearch: document.querySelector('.home-search'), homeSearchButton: $('homeSearchButton'), homeRefreshButton: $('homeRefreshButton'), homeCreatePlaylistButton: $('homeCreatePlaylistButton'), homeSettingsButton: $('homeSettingsButton'), homeHomeButton: $('homeHomeButton'), playlistBackButton: $('playlistBackButton'), homeCloseButton: $('homeCloseButton'), homeMinimizeButton: $('homeMinimizeButton'), settingsFolderButton: $('settingsFolderButton'), settingsRescanButton: $('settingsRescanButton'), defaultAudioButton: $('defaultAudioButton'),
+  allSongsCard: $('allSongsCard'), favoritesCard: $('favoritesCard'), playlistDialog: $('playlistDialog'), playlistForm: $('playlistForm'), playlistMenuWrap: $('playlistMenuWrap'), playlistMenuButton: $('playlistMenuButton'), playlistMenu: $('playlistMenu'), playlistCoverGrid: $('playlistCoverGrid'), playlistMenuName: $('playlistMenuName'), playlistMenuSave: $('playlistMenuSave'), playlistMenuDelete: $('playlistMenuDelete'), recommendationsToggle: $('recommendationsToggle'),
   playlistName: $('playlistName'), cancelPlaylist: $('cancelPlaylist'), addPlaylistDialog: $('addPlaylistDialog'), addPlaylistForm: $('addPlaylistForm'), playlistChoices: $('playlistChoices'), cancelAddPlaylist: $('cancelAddPlaylist'), confirmationDialog: $('confirmationDialog'), confirmationTitle: $('confirmationTitle'), confirmationMessage: $('confirmationMessage'), nowPlayingPlay: $('nowPlayingPlay'),
   nowPlayingBar: $('nowPlayingBar'), nowPlayingTitle: $('nowPlayingTitle'), nowPlayingArtist: $('nowPlayingArtist'), nowPlayingArt: $('nowPlayingArt'),
   miniQueueButton: $('miniQueueButton'), miniQueuePanel: $('miniQueue'), miniQueueList: $('miniQueueList'), miniQueueClose: $('miniQueueClose')
@@ -30,9 +30,6 @@ if (shuffle && repeatMode !== 'off') {
   localStorage.setItem('repeatMode', repeatMode);
 }
 let favorites = new Set(JSON.parse(localStorage.getItem('favorites') || '[]'));
-let colorfulNotes = localStorage.getItem('colorfulNotes') === 'true';
-let coloredMiniEdges = localStorage.getItem('coloredMiniEdges') !== 'false';
-let artworkEdgeRgb = '255,255,255';
 let toastTimer;
 let trackRequest = 0;
 let audioErrorRequest = -1;
@@ -117,7 +114,6 @@ let lastEdgeStyleTime = 0;
 let previousBass = 0;
 let previousVisualizerTime = 0;
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-let artworkColorRequest = 0;
 updatePlaybackOptions();
 ui.sortBy.value = sortMode;
 syncSortPicker();
@@ -314,39 +310,16 @@ function setMuted(muted) {
   ui.miniMuteButton.title = muted ? 'Unmute' : 'Mute';
   localStorage.setItem('muted', String(muted));
 }
-function setMiniEdgeColor(rgb) {
-  if (rgb) artworkEdgeRgb = rgb;
-  document.querySelector('.window-shell').style.setProperty('--mini-edge-rgb', coloredMiniEdges ? artworkEdgeRgb : '255,255,255');
-  ui.artworkWrap.style.setProperty('--artwork-rgb', artworkEdgeRgb);
-}
-function readArtworkEdgeColor(source) {
-  const request = ++artworkColorRequest;
-  if (!source) { setMiniEdgeColor(); return; }
-  const image = new Image();
-  image.onload = () => {
-    if (request !== artworkColorRequest) return;
-    try {
-      const canvas = document.createElement('canvas'); canvas.width = 12; canvas.height = 12;
-      const context = canvas.getContext('2d', { willReadFrequently: true });
-      context.drawImage(image, 0, 0, 12, 12);
-      const pixels = context.getImageData(2, 2, 8, 8).data;
-      let red = 0, green = 0, blue = 0, count = 0;
-      for (let i = 0; i < pixels.length; i += 4) {
-        const lightness = (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3;
-        if (pixels[i + 3] < 100 || lightness < 24 || lightness > 242) continue;
-        red += pixels[i]; green += pixels[i + 1]; blue += pixels[i + 2]; count++;
-      }
-      const brighten = value => Math.round(value / count * 0.75 + 255 * 0.25);
-      setMiniEdgeColor(count ? `${brighten(red)},${brighten(green)},${brighten(blue)}` : '225,225,225');
-    } catch { setMiniEdgeColor(); }
-  };
-  image.onerror = () => { if (request === artworkColorRequest) setMiniEdgeColor(); };
-  image.src = source;
-}
 function drawVisualizer() {
   const canvas = ui.visualizer;
   const shell = document.querySelector('.window-shell');
   const bounds = canvas.getBoundingClientRect();
+  // The mini player hides the canvas; stop the loop instead of trying to draw
+  // bars into a zero-sized bitmap.
+  if (bounds.width < 1 || bounds.height < 1) {
+    cancelAnimationFrame(visualizerFrame); visualizerFrame = 0;
+    return;
+  }
   const ratio = window.devicePixelRatio || 1;
   if (canvas.width !== Math.round(bounds.width * ratio) || canvas.height !== Math.round(bounds.height * ratio)) {
     canvas.width = Math.round(bounds.width * ratio); canvas.height = Math.round(bounds.height * ratio);
@@ -383,12 +356,7 @@ function drawVisualizer() {
     previousVisualizerTime = timestamp;
     if (timestamp - lastEdgeStyleTime >= 1000 / 30) {
       lastEdgeStyleTime = timestamp;
-      ui.artworkWrap.style.setProperty('--artwork-edge-energy', motionEnergy.toFixed(3));
-      ui.artworkWrap.style.setProperty('--artwork-edge-wobble', reduceMotion ? '0' : edgeBeat.toFixed(3));
-      if (!reduceMotion) {
-        edgeFlowAngle = (edgeFlowAngle + delta * (14 + (1 - motionEnergy) * 150)) % 360;
-        ui.artworkWrap.style.setProperty('--artwork-flow-angle', `${edgeFlowAngle.toFixed(1)}deg`);
-      }
+      if (!reduceMotion) edgeFlowAngle = (edgeFlowAngle + delta * (14 + (1 - motionEnergy) * 150)) % 360;
       if (miniMode) {
         shell.style.setProperty('--mini-edge-energy', motionEnergy.toFixed(3));
         shell.style.setProperty('--mini-edge-wobble', reduceMotion ? '0' : edgeBeat.toFixed(3));
@@ -397,9 +365,9 @@ function drawVisualizer() {
     }
     const bars = 34, gap = 2, barWidth = (width - gap * (bars - 1)) / bars;
     const waveform = context.createLinearGradient(0, height * .2, 0, height * .8);
-    waveform.addColorStop(0, `rgba(${artworkEdgeRgb},.55)`);
-    waveform.addColorStop(.5, `rgba(${artworkEdgeRgb},.98)`);
-    waveform.addColorStop(1, `rgba(${artworkEdgeRgb},.55)`);
+    waveform.addColorStop(0, 'rgba(255,255,255,.55)');
+    waveform.addColorStop(.5, 'rgba(255,255,255,.98)');
+    waveform.addColorStop(1, 'rgba(255,255,255,.55)');
     context.fillStyle = waveform;
     // Bars stop at 16 kHz: most encoders cut everything above that, which
     // would otherwise spend the last stretch of the waveform on silence.
@@ -443,9 +411,6 @@ function stopVisualizer() {
   edgeEnergy = 0;
   edgeBeat = 0; previousBass = 0; previousVisualizerTime = 0;
   lastEdgeStyleTime = 0;
-  ui.artworkWrap.style.setProperty('--artwork-edge-energy', '0');
-  ui.artworkWrap.style.setProperty('--artwork-edge-wobble', '0');
-  ui.artworkWrap.style.setProperty('--artwork-flow-angle', `${edgeFlowAngle.toFixed(1)}deg`);
   document.querySelector('.window-shell').style.setProperty('--mini-edge-energy', '0');
   document.querySelector('.window-shell').style.setProperty('--mini-edge-wobble', '0');
 }
@@ -769,7 +734,6 @@ function populateMusicNotes() {
     note.style.left = `${(i * 37 + 3) % 98}%`;
     note.style.top = `${(i * 61 + 5) % 96}%`;
     note.style.fontSize = `${20 + (i * 17) % 32}px`;
-    note.style.setProperty('--note-color', `hsl(${Math.floor(Math.random() * 360)} 95% 68%)`);
     note.style.animationDelay = `-${(i * 7) % 80 / 10}s`;
     ui.homeNotes.append(note);
   }
@@ -1327,15 +1291,12 @@ async function selectFolder() {
   } catch { showToast('Could not open that folder'); }
 }
 function resetArtwork() {
-  artworkColorRequest++;
   edgeEnergy = 0;
   edgeBeat = 0; previousBass = 0; previousVisualizerTime = 0;
   document.querySelector('.window-shell').style.setProperty('--mini-edge-energy', '0');
   document.querySelector('.window-shell').style.setProperty('--mini-edge-wobble', '0');
-  setMiniEdgeColor('255,255,255');
   ui.artwork.classList.remove('has-art');
   ui.artwork.style.backgroundImage = '';
-  ui.artworkWrap.style.setProperty('--cover-glow', '');
   ui.artwork.querySelector('.cover-glyph').textContent = '?';
   updateNowPlaying();
 }
@@ -1387,7 +1348,6 @@ async function playTrack(index, autoplay = true, oneOff = false) {
       if (info?.artwork) {
         ui.artwork.style.backgroundImage = `url("${info.artwork}")`;
         ui.artwork.classList.add('has-art');
-        readArtworkEdgeColor(info.artwork);
       }
       updateNowPlaying();
       if (info?.duration && !Number.isFinite(audio.duration)) ui.duration.textContent = formatTime(info.duration);
@@ -1859,24 +1819,6 @@ ui.refreshLibraryButton.addEventListener('click', refreshLibrary);
 ui.homeRefreshButton.addEventListener('click', refreshLibrary);
 ui.defaultAudioButton.addEventListener('click', async () => {
   if (!await window.player.openDefaultApps('audio')) showToast('Install MyPlayer to register MyMusic with Windows.');
-});
-ui.colorNotesToggle.checked = colorfulNotes;
-ui.miniEdgeColorToggle.checked = coloredMiniEdges;
-ui.homeNotes.classList.toggle('color-notes-on', colorfulNotes);
-ui.colorNotesToggle.addEventListener('change', () => {
-  colorfulNotes = ui.colorNotesToggle.checked;
-  localStorage.setItem('colorfulNotes', String(colorfulNotes));
-  ui.homeNotes.classList.toggle('color-notes-on', colorfulNotes);
-});
-ui.miniEdgeColorToggle.addEventListener('change', () => {
-  coloredMiniEdges = ui.miniEdgeColorToggle.checked;
-  localStorage.setItem('coloredMiniEdges', String(coloredMiniEdges));
-  setMiniEdgeColor();
-});
-ui.settingsColorToggle.addEventListener('click', () => {
-  const expanded = ui.settingsColorToggle.getAttribute('aria-expanded') !== 'true';
-  ui.settingsColorToggle.setAttribute('aria-expanded', String(expanded));
-  ui.settingsColorOptions.hidden = !expanded;
 });
 ui.homeCloseButton.addEventListener('click', () => window.player.close());
 ui.homeMinimizeButton.addEventListener('click', () => window.player.minimize());

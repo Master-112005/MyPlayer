@@ -1459,8 +1459,12 @@ ipcMain.handle('track-info', async (_event, filePath) => {
 ipcMain.handle('get-mini-mode', event => Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && mainWindowMiniMode));
 ipcMain.handle('set-mini-mode', (event, mini) => {
   if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || typeof mini !== 'boolean') return false;
-  const width = mini ? 440 : 350;
-  const height = mini ? 140 : 600;
+  // The mini player was enlarged by 14%, then trimmed twice by 4% of each
+  // result, so the window and its web contents zoom scale together at about
+  // 5.1% over the original widget.
+  const miniScale = 1.14 * 0.96 * 0.96;
+  const width = mini ? Math.round(440 * miniScale) : 350;
+  const height = mini ? Math.round(140 * miniScale) : 600;
   const area = screen.getDisplayMatching(mainWindow.getBounds()).workArea;
   const target = {
     x: area.x + Math.round((area.width - width) / 2),
@@ -1475,10 +1479,11 @@ ipcMain.handle('set-mini-mode', (event, mini) => {
     mainWindow.setResizable(false);
     mainWindow.setMinimumSize(320, 128);
     mainWindow.setMaximumSize(area.width, area.height);
+    mainWindow.webContents.setZoomFactor(mini ? miniScale : 1);
     mainWindow.setBounds(target);
     mainWindow.setResizable(!mini);
-    mainWindow.setMinimumSize(mini ? 400 : 320, mini ? 128 : 550);
-    mainWindow.setMaximumSize(mini ? 560 : 430, mini ? 180 : 740);
+    mainWindow.setMinimumSize(mini ? Math.round(400 * miniScale) : 320, mini ? Math.round(128 * miniScale) : 550);
+    mainWindow.setMaximumSize(mini ? Math.round(560 * miniScale) : 430, mini ? Math.round(180 * miniScale) : 740);
     const bounds = mainWindow.getBounds();
     if (!matchesTargetSize(bounds)) throw new Error(`Unexpected window size ${bounds.width}x${bounds.height}; expected about ${width}x${height}`);
     mainWindowMiniMode = mini;
