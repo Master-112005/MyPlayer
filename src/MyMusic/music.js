@@ -401,8 +401,21 @@ function drawVisualizer() {
     waveform.addColorStop(.5, `rgba(${artworkEdgeRgb},.98)`);
     waveform.addColorStop(1, `rgba(${artworkEdgeRgb},.55)`);
     context.fillStyle = waveform;
+    // Bars stop at 16 kHz: most encoders cut everything above that, which
+    // would otherwise spend the last stretch of the waveform on silence.
+    const sampleRate = visualizerContext ? visualizerContext.sampleRate : 44100;
+    const topBin = Math.max(8, Math.round(levels.length * Math.min(1, 16000 / (sampleRate / 2))));
     for (let i = 0; i < bars; i++) {
-      const value = levels[Math.floor(i * levels.length / bars)] / 255;
+      // Music carries far more energy in the bass, so a flat frequency lookup
+      // leaves the right half of the waveform almost still. Compress the quiet
+      // bins and tilt the gain toward the treble so the whole bar reacts.
+      const start = Math.floor(i * topBin / bars);
+      const end = Math.max(start + 1, Math.floor((i + 1) * topBin / bars));
+      let peak = 0;
+      for (let bin = start; bin < end; bin++) peak = Math.max(peak, levels[bin]);
+      const raw = Math.max(0, peak - 6) / 249;
+      const tilt = 0.9 + 1.3 * (i / (bars - 1));
+      const value = Math.min(1, Math.pow(raw, 0.78) * tilt);
       const barHeight = Math.max(3, value * height * .88);
       const x = i * (barWidth + gap), y = (height - barHeight) / 2;
       context.beginPath();
