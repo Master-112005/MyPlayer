@@ -321,6 +321,9 @@ if (launchMode === 'cinema') {
 
 let mainWindow;
 let mainWindowMiniMode = false;
+let mainWindowFullscreen = false;
+let mainWindowRestoreBounds = null;
+let mainWindowRestoreMaxSize = null;
 let musicFolderWatcher;
 let musicFolderWatchPath = '';
 let musicFolderWatchTimer;
@@ -455,6 +458,36 @@ function attachMpvWindow(window) {
   });
 }
 
+// Fullscreen for the MyCinema and MyPhotos home screens fills the whole work
+// area, leaving the Windows taskbar visible. Raising the maximum size first is
+// required because those windows are capped at 1500x1100, and the OS will not
+// grow a window past its maximum size.
+//
+// The outer window resize cannot be tweened smoothly on Windows (each
+// programmatic resize stalls DWM for 100ms+), so it happens in one step while
+// the renderer covers the screen with a fade, the same way the cinema player
+// hides its own fullscreen switch.
+function setMainWindowFullscreen(fullscreen) {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  const window = mainWindow;
+  if (fullscreen === mainWindowFullscreen) return mainWindowFullscreen;
+  if (fullscreen) {
+    mainWindowRestoreBounds = window.getBounds();
+    mainWindowRestoreMaxSize = window.getMaximumSize();
+    const area = screen.getDisplayMatching(window.getBounds()).workArea;
+    window.setMaximumSize(area.width, area.height);
+    window.setBounds(area);
+  } else {
+    if (mainWindowRestoreMaxSize) window.setMaximumSize(mainWindowRestoreMaxSize[0], mainWindowRestoreMaxSize[1]);
+    if (mainWindowRestoreBounds) window.setBounds(mainWindowRestoreBounds);
+    mainWindowRestoreBounds = null;
+    mainWindowRestoreMaxSize = null;
+  }
+  mainWindowFullscreen = fullscreen;
+  if (!window.isDestroyed() && window.webContents.getURL()) window.webContents.send('window-fullscreen-changed', mainWindowFullscreen);
+  return mainWindowFullscreen;
+}
+
 function createWindow(mode) {
   const cinema = mode === 'cinema';
   const photos = mode === 'photos';
@@ -498,17 +531,23 @@ function createWindow(mode) {
     if (mainWindow === window) {
       mainWindow = null;
       mainWindowMiniMode = false;
+      mainWindowFullscreen = false;
+      mainWindowRestoreBounds = null;
+      mainWindowRestoreMaxSize = null;
       if (photoWindow && !photoWindow.isDestroyed()) photoWindow.close();
     }
   });
-  window.on('enter-full-screen', () => { if (!window.isDestroyed()) window.webContents.send('window-fullscreen-changed', true); });
-  window.on('leave-full-screen', () => { if (!window.isDestroyed()) window.webContents.send('window-fullscreen-changed', false); });
   attachMpvWindow(mainWindow);
   const homePage = photos
     ? path.join(sourceRoot, 'MyPhotos', 'photos.html')
     : path.join(sourceRoot, cinema ? 'MyCinema' : 'MyMusic', cinema ? 'cinema.html' : 'music.html');
+  // The home screens open as normal windows; the fullscreen button fills the
+  // work area when the user asks for it.
   mainWindow.loadFile(homePage, { query: { app: mode, ...(startupFileType === 'audio' && mode === 'music' ? { filePath: startupFilePath } : {}), ...(startupFileType === 'image' && mode === 'photos' ? { filePath: startupFilePath } : {}) } });
-  mainWindow.once('ready-to-show', () => { positionMainWindow('normal'); mainWindow.show(); });
+  mainWindow.once('ready-to-show', () => {
+    positionMainWindow('normal');
+    mainWindow.show();
+  });
 }
 
 function positionMainWindow(mode, width, height) {
@@ -1247,12 +1286,12 @@ ipcMain.handle('set-photo-fullscreen', (event, fullscreen) => {
         photoWindowRestoreBounds = window.getBounds();
         photoWindowRestoreMaxSize = window.getMaximumSize();
       }
-      window.setMaximumSize(10000, 10000);
-      window.setBounds(screen.getDisplayMatching(window.getBounds()).bounds);
-      window.setAlwaysOnTop(true, 'screen-saver');
-      window.moveTop();
+      // The photo viewer fills the work area instead of covering the Windows
+      // taskbar. Only the cinema player hides the taskbar.
+      const area = screen.getDisplayMatching(window.getBounds()).workArea;
+      window.setMaximumSize(area.width, area.height);
+      window.setBounds(area);
     } else {
-      window.setAlwaysOnTop(false);
       if (photoWindowRestoreBounds) window.setBounds(photoWindowRestoreBounds);
       if (photoWindowRestoreMaxSize) window.setMaximumSize(photoWindowRestoreMaxSize[0], photoWindowRestoreMaxSize[1]);
       photoWindowRestoreBounds = null;
@@ -1405,10 +1444,9 @@ ipcMain.handle('set-video-fullscreen', (event, fullscreen) => {
 });
 ipcMain.handle('set-window-fullscreen', (event, fullscreen) => {
   if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || typeof fullscreen !== 'boolean') return false;
-  mainWindow.setFullScreen(fullscreen);
-  return fullscreen;
+  return setMainWindowFullscreen(fullscreen);
 });
-ipcMain.handle('get-window-fullscreen', event => Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && mainWindow.isFullScreen()));
+ipcMain.handle('get-window-fullscreen', event => Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && mainWindowFullscreen));
 ipcMain.handle('set-app-mode', (_event, mode) => {  const presets = {
     music: { width: 350, height: 600, minWidth: 320, minHeight: 550, maxWidth: 430, maxHeight: 740, title: 'MyMusic' },
     cinema: { width: 1000, height: 720, minWidth: 640, minHeight: 520, maxWidth: 1500, maxHeight: 1100, title: 'MyCinema' },

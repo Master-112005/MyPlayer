@@ -311,11 +311,78 @@ document.addEventListener('click', event => {
     $('cinemaSettings').setAttribute('aria-expanded', 'false');
   }
 });
+
+const cinemaFullscreenButton = $('cinemaFullscreen');
+const fullscreenEnterIcon = '<svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M4.5 5.75c0-.69.56-1.25 1.25-1.25h2a.75.75 0 0 0 0-1.5h-2A2.75 2.75 0 0 0 3 5.75v2a.75.75 0 0 0 1.5 0v-2Zm0 12.5c0 .69.56 1.25 1.25 1.25h2a.75.75 0 0 1 0 1.5h-2A2.75 2.75 0 0 1 3 18.25v-2a.75.75 0 0 1 1.5 0v2ZM18.25 4.5c.69 0 1.25.56 1.25 1.25v2a.75.75 0 0 0 1.5 0v-2A2.75 2.75 0 0 0 18.25 3h-2a.75.75 0 0 0 0 1.5h2Zm1.25 13.75c0 .69-.56 1.25-1.25 1.25h-2a.75.75 0 0 0 0 1.5h2A2.75 2.75 0 0 0 21 18.25v-2a.75.75 0 0 0-1.5 0v2Z"/></svg>';
+const fullscreenExitIcon = '<svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8.5 3.75a.75.75 0 0 0-1.5 0v2.5c0 .41-.34.75-.75.75h-2.5a.75.75 0 0 0 0 1.5h2.5c1.24 0 2.25-1 2.25-2.25v-2.5Zm0 16.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 0-.75-.75h-2.5a.75.75 0 0 1 0-1.5h2.5c1.24 0 2.25 1 2.25 2.25v2.5ZM16.25 3a.75.75 0 0 0-.75.75v2.5c0 1.24 1 2.25 2.25 2.25h2.5a.75.75 0 0 0 0-1.5h-2.5a.75.75 0 0 1-.75-.75v-2.5a.75.75 0 0 0-.75-.75Zm-.75 17.25a.75.75 0 0 0 1.5 0v-2.5c0-.41.34-.75.75-.75h2.5a.75.75 0 0 0 0-1.5h-2.5c-1.24 0-2.25 1-2.25 2.25v2.5Z"/></svg>';
+let cinemaFullscreen = null;
+let cinemaFullscreenChanging = false;
+const fullscreenShade = $('fullscreenShade');
+function applyCinemaFullscreen(active) {
+  cinemaFullscreen = Boolean(active);
+  shell.classList.toggle('app-fullscreen', cinemaFullscreen);
+  document.documentElement.classList.toggle('app-fullscreen', cinemaFullscreen);
+  cinemaFullscreenButton.setAttribute('aria-pressed', String(cinemaFullscreen));
+  cinemaFullscreenButton.setAttribute('aria-label', cinemaFullscreen ? 'Exit fullscreen' : 'Fullscreen');
+  cinemaFullscreenButton.title = cinemaFullscreen ? 'Exit fullscreen' : 'Fullscreen';
+  cinemaFullscreenButton.innerHTML = cinemaFullscreen ? fullscreenExitIcon : fullscreenEnterIcon;
+}
+// Mirrors the cinema player: fade the screen out, resize while it is covered,
+// then fade back in, so the window jump itself is never visible.
+function fadeCinemaFullscreenShade(visible) {
+  const targetOpacity = visible ? 1 : 0;
+  const currentOpacity = Number(getComputedStyle(fullscreenShade).opacity);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || Math.abs(currentOpacity - targetOpacity) < 0.01) {
+    fullscreenShade.classList.toggle('visible', visible);
+    return Promise.resolve();
+  }
+  return new Promise(resolve => {
+    let fallback;
+    const finish = event => {
+      if (event && (event.target !== fullscreenShade || event.propertyName !== 'opacity')) return;
+      clearTimeout(fallback);
+      fullscreenShade.removeEventListener('transitionend', finish);
+      fullscreenShade.removeEventListener('transitioncancel', finish);
+      resolve();
+    };
+    fullscreenShade.addEventListener('transitionend', finish);
+    fullscreenShade.addEventListener('transitioncancel', finish);
+    fallback = setTimeout(finish, 1500);
+    fullscreenShade.classList.toggle('visible', visible);
+  });
+}
+async function toggleCinemaFullscreen(next = !cinemaFullscreen) {
+  const target = Boolean(next);
+  if (cinemaFullscreenChanging || target === cinemaFullscreen) return;
+  cinemaFullscreenChanging = true;
+  try {
+    await fadeCinemaFullscreenShade(true);
+    applyCinemaFullscreen(await window.player.setWindowFullscreen(target));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  } catch {
+    setStatus('Could not change the window size. Try again.');
+  } finally {
+    await fadeCinemaFullscreenShade(false);
+    cinemaFullscreenChanging = false;
+  }
+}
+cinemaFullscreenButton.addEventListener('click', () => void toggleCinemaFullscreen());
+window.player.onWindowFullscreenChanged(applyCinemaFullscreen);
+window.player.getWindowFullscreen().then(applyCinemaFullscreen).catch(() => {});
+
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape') {
+  if (event.key === 'F11') {
+    event.preventDefault();
+    void toggleCinemaFullscreen();
+    return;
+  }
+  if (event.key !== 'Escape') return;
+  if (!cinemaSettingsPanel.classList.contains('hidden')) {
     cinemaSettingsPanel.classList.add('hidden');
     $('cinemaSettings').setAttribute('aria-expanded', 'false');
+    return;
   }
+  if (cinemaFullscreen) void toggleCinemaFullscreen(false);
 });
 populateCinemaNotes();
 window.addEventListener('blur', () => cinemaView.classList.add('cinema-idle'));

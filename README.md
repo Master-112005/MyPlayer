@@ -26,6 +26,7 @@ A library player that scans one music folder recursively and keeps up with chang
 
 A video library and player built on libmpv with FFmpeg.
 
+- The home library opens in a normal window; use the fullscreen button (or `F11`) to fill the desktop work area without hiding the Windows taskbar, and `Esc` to return to the window.
 - Add one or more video folders; each is scanned recursively and the library can be refreshed or searched from the header.
 - Thumbnail posters are generated from frames in the files themselves, lazily and two at a time, with a small in-memory cache.
 - Videos open in a separate frameless 16:9 player window with play/pause, seek, ±10 second buttons, volume, fullscreen and a continue-watching prompt.
@@ -42,6 +43,7 @@ A folder-based photo library with a separate viewer and a full adjustment editor
 
 **Library**
 
+- The library opens in a normal window; use the fullscreen button (or `F11`) to fill the desktop work area without hiding the Windows taskbar, and `Esc` to return to the window.
 - Add any number of folders, or an Apple Photos `.photoslibrary`; for a library it reads the `originals` folder. Scans are recursive and skip dot-folders, `node_modules`, `$RECYCLE.BIN` and `System Volume Information`.
 - Watches added folders, so new or removed photos appear without a manual refresh.
 - Direct display for JPEG, PNG, GIF, WebP, AVIF, BMP, ICO and SVG. Apple HEIC/HEIF is decoded with libheif, TIFF and RAW files are rendered with `sharp`, and camera RAW uses the embedded preview so colours match the camera. Rendered copies go through an on-device cache capped at two concurrent renders, 1,200 files and 45 days.
@@ -51,7 +53,7 @@ A folder-based photo library with a separate viewer and a full adjustment editor
 
 **Viewer**
 
-- Previous/next through the library, zoom and pan, fit, rotate, fullscreen, image information (EXIF, dates, size, format, GPS where present), copy details or reveal the file in Explorer.
+- Previous/next through the library, zoom and pan, fit, rotate, fullscreen (fills the work area, keeping the taskbar usable), image information (EXIF, dates, size, format, GPS where present), copy details or reveal the file in Explorer.
 - Favourite and Recycle Bin actions, plus slideshow.
 - Keyboard: arrows/Page Up/Page Down navigate, `Space` slideshow, `I` info, `E` editor, `R` rotate (Shift for anticlockwise), `F` fullscreen, `H` favourite, `Delete` Recycle Bin, `+`/`-` zoom, `0` fit.
 
