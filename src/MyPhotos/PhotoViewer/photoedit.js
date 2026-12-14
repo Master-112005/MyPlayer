@@ -1,15 +1,33 @@
 // Photo editor for MyPhotos.
 //
-// All adjustment, curve, crop and export logic lives here. PhotoViewer.js owns
-// the viewer shell and calls into this module through the small API returned by
-// createPhotoEditor(): open(), close(), toggle() and isOpen().
+// PhotoViewer.js owns the viewer shell and talks to this module through the
+// small API returned by createPhotoEditor(): open(), close(), toggle() and
+// isOpen(). Everything else - the render pipeline, caching, history, compare,
+// crop and export - lives here.
+
+import {
+  GEOMETRY_KEYS,
+  PRESETS,
+  RenderCache,
+  analyzeImage,
+  autoSettingsFrom,
+  clamp,
+  curveSampler,
+  defaultSettings,
+  drawHistogramCanvas,
+  paintHistogram,
+  renderAdjusted
+} from './photocore.js';
 
 const PREVIEW_MAX = 900;
 const DRAFT_MAX = 560;
-const PREVIEW_IDLE = 180;
+// Snapshot of the neutral settings, used to mark adjusted sliders and to let a
+// double-click put a single control back to its default.
+const SLIDER_DEFAULTS = defaultSettings();
+const PREVIEW_IDLE = 160;
 const EXPORT_MAX = 4096;
 const CURVE_PAD = 10;
-const DEFAULT_GRADE = '#808080';
+const HISTORY_LIMIT = 40;
 
 const DIRECT_SOURCE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.gif', '.webp', '.avif', '.bmp', '.ico', '.svg']);
 
@@ -19,618 +37,21 @@ function isDirectSource(path) {
   return dot > 0 && DIRECT_SOURCE_EXTENSIONS.has(name.slice(dot).toLowerCase());
 }
 
-const FILTER_PRESETS = {
-  original: {},
-  vivid: { exposure: 6, contrast: 14, vibrance: 30, saturation: 8, temperature: 4 },
-  warm: { exposure: 4, contrast: 5, vibrance: 12, temperature: 32 },
-  cool: { contrast: 6, vibrance: 8, temperature: -32 },
-  mono: { contrast: 6, saturation: -100 },
-  fade: { exposure: 4, contrast: -12, saturation: -16, fade: 34, blacks: 10 },
-  noir: { exposure: -4, contrast: 26, saturation: -100, fade: 8, blacks: -16 },
-  pop: { exposure: 3, contrast: 18, vibrance: 24, saturation: 20 }
-};
+// Files we can safely write back over: the encoder must be able to produce the
+// same container that the original file already uses.
+const OVERWRITE_FORMATS = new Map([
+  ['.jpg', 'jpeg'], ['.jpeg', 'jpeg'], ['.jpe', 'jpeg'], ['.jfif', 'jpeg'],
+  ['.png', 'png'], ['.webp', 'webp']
+]);
 
-const MIXER_CHANNELS = [
-  { id: 'red', label: 'Red', hue: 0 },
-  { id: 'orange', label: 'Orange', hue: 30 },
-  { id: 'yellow', label: 'Yellow', hue: 60 },
-  { id: 'green', label: 'Green', hue: 120 },
-  { id: 'aqua', label: 'Aqua', hue: 180 },
-  { id: 'blue', label: 'Blue', hue: 240 },
-  { id: 'purple', label: 'Purple', hue: 270 },
-  { id: 'magenta', label: 'Magenta', hue: 300 }
-];
+function overwriteFormatFor(path) {
+  const name = String(path || '');
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? OVERWRITE_FORMATS.get(name.slice(dot).toLowerCase()) || '' : '';
+}
 
-const COLOR_KEYS = [
-  'exposure', 'brightness', 'contrast', 'highlights', 'shadows', 'whites', 'blacks',
-  'temperature', 'tint', 'vibrance', 'saturation', 'colorBalance',
-  'grain', 'vignette', 'glow', 'bloom', 'blur', 'fade',
-  'sharpen', 'sharpenRadius', 'sharpenMask', 'denoise',
-  'lensCorrection', 'chromatic', 'distortion'
-];
-
-const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const baseName = value => String(value || '').split(/[\\/]/).pop() || String(value || '');
-
-function emptyMixer() {
-  return Object.fromEntries(MIXER_CHANNELS.map(channel => [channel.id, { hue: 0, sat: 0, lum: 0 }]));
-}
-
-function defaultCurves() {
-  return { rgb: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] };
-}
-
-function defaultSettings() {
-  return {
-    rotation: 0,
-    flipH: false,
-    flipV: false,
-    crop: null,
-    straighten: 0,
-    scale: 100,
-    perspectiveH: 0,
-    perspectiveV: 0,
-    exposure: 0,
-    brightness: 0,
-    contrast: 0,
-    highlights: 0,
-    shadows: 0,
-    whites: 0,
-    blacks: 0,
-    temperature: 0,
-    tint: 0,
-    vibrance: 0,
-    saturation: 0,
-    colorBalance: 0,
-    mixerChannel: 'red',
-    mixerMode: 'hsl',
-    mixer: emptyMixer(),
-    gradeShadows: DEFAULT_GRADE,
-    gradeMidtones: DEFAULT_GRADE,
-    gradeHighlights: DEFAULT_GRADE,
-    gradeGlobal: DEFAULT_GRADE,
-    gradeBlending: 50,
-    gradeBalance: 0,
-    curves: defaultCurves(),
-    curveChannel: 'rgb',
-    sharpen: 0,
-    sharpenRadius: 1,
-    sharpenMask: 0,
-    denoise: 0,
-    grain: 0,
-    vignette: 0,
-    glow: 0,
-    bloom: 0,
-    blur: 0,
-    fade: 0,
-    lensCorrection: 0,
-    chromatic: 0,
-    distortion: 0,
-    maskType: 'none',
-    maskAngle: 0,
-    maskPosition: 50,
-    maskSize: 60,
-    maskFeather: 50,
-    maskExposure: 0,
-    maskContrast: 0,
-    maskSaturation: 0,
-    filter: 'original'
-  };
-}
-
-function smoothstep(edge0, edge1, value) {
-  const span = edge1 - edge0 || 1e-6;
-  const t = clamp((value - edge0) / span, 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
-function curveLut(points) {
-  const sorted = (Array.isArray(points) && points.length >= 2 ? points : [[0, 0], [1, 1]])
-    .map(point => [clamp(Number(point[0]) || 0, 0, 1), clamp(Number(point[1]) || 0, 0, 1)])
-    .sort((left, right) => left[0] - right[0]);
-  const lut = new Uint8ClampedArray(256);
-  for (let index = 0; index < 256; index++) {
-    const x = index / 255;
-    let left = sorted[0];
-    let right = sorted[sorted.length - 1];
-    for (let i = 0; i < sorted.length - 1; i++) {
-      if (x >= sorted[i][0] && x <= sorted[i + 1][0]) {
-        left = sorted[i];
-        right = sorted[i + 1];
-        break;
-      }
-    }
-    const span = right[0] - left[0] || 1;
-    const t = clamp((x - left[0]) / span, 0, 1);
-    lut[index] = clamp((left[1] + (right[1] - left[1]) * t) * 255, 0, 255);
-  }
-  return lut;
-}
-
-function buildToneLuts(settings) {
-  const base = new Uint8ClampedArray(256);
-  const exposure = Math.pow(2, clamp(Number(settings.exposure) || 0, -100, 100) / 50);
-  const brightness = clamp(Number(settings.brightness) || 0, -100, 100) / 100 * 0.5;
-  const contrast = 1 + clamp(Number(settings.contrast) || 0, -100, 100) / 100;
-  const whites = clamp(Number(settings.whites) || 0, -100, 100) / 100;
-  const blacks = clamp(Number(settings.blacks) || 0, -100, 100) / 100;
-  for (let index = 0; index < 256; index++) {
-    let value = index / 255;
-    value *= exposure;
-    value += brightness;
-    value = (value - 0.5) * contrast + 0.5;
-    if (whites) value += whites * value * value * 0.35;
-    if (blacks) value += blacks * (1 - value) * (1 - value) * 0.35;
-    base[index] = clamp(value * 255, 0, 255);
-  }
-  const curves = settings.curves || defaultCurves();
-  const rgb = curveLut(curves.rgb);
-  const red = curveLut(curves.r);
-  const green = curveLut(curves.g);
-  const blue = curveLut(curves.b);
-  const luts = { r: new Uint8ClampedArray(256), g: new Uint8ClampedArray(256), b: new Uint8ClampedArray(256) };
-  for (let index = 0; index < 256; index++) {
-    const tone = rgb[base[index]];
-    luts.r[index] = red[tone];
-    luts.g[index] = green[tone];
-    luts.b[index] = blue[tone];
-  }
-  return luts;
-}
-
-function hueMatrix(angle) {
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  return [
-    0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928,
-    0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.140, 0.072 - cos * 0.072 - sin * 0.283,
-    0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072
-  ];
-}
-
-function colorDelta(hex) {
-  const value = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
-  if (!value) return [0, 0, 0];
-  const number = parseInt(value[1], 16);
-  return [
-    ((number >> 16 & 255) - 128) / 128 * 70,
-    ((number >> 8 & 255) - 128) / 128 * 70,
-    ((number & 255) - 128) / 128 * 70
-  ];
-}
-
-function rgbToHsl(red, green, blue) {
-  const r = red / 255;
-  const g = green / 255;
-  const b = blue / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const lightness = (max + min) / 2;
-  if (max === min) return { h: 0, s: 0, l: lightness };
-  const delta = max - min;
-  const saturation = lightness > 0.5 ? delta / (2 - max - min) : delta / (max + min);
-  let hue;
-  if (max === r) hue = (g - b) / delta + (g < b ? 6 : 0);
-  else if (max === g) hue = (b - r) / delta + 2;
-  else hue = (r - g) / delta + 4;
-  return { h: hue * 60, s: saturation, l: lightness };
-}
-
-function hslToRgb(hue, saturation, lightness) {
-  const h = ((hue % 360) + 360) % 360 / 360;
-  if (!saturation) {
-    const value = lightness * 255;
-    return [value, value, value];
-  }
-  const q = lightness < 0.5 ? lightness * (1 + saturation) : lightness + saturation - lightness * saturation;
-  const p = 2 * lightness - q;
-  const channel = t => {
-    let value = t;
-    if (value < 0) value += 1;
-    if (value > 1) value -= 1;
-    if (value < 1 / 6) return p + (q - p) * 6 * value;
-    if (value < 1 / 2) return q;
-    if (value < 2 / 3) return p + (q - p) * (2 / 3 - value) * 6;
-    return p;
-  };
-  return [channel(h + 1 / 3) * 255, channel(h) * 255, channel(h - 1 / 3) * 255];
-}
-
-function applyOptics(canvas, settings) {
-  const distortion = clamp(Number(settings.distortion) || 0, -100, 100) / 100;
-  const chromatic = clamp(Number(settings.chromatic) || 0, -100, 100) / 100;
-  if (!distortion && !chromatic) return;
-  const width = canvas.width;
-  const height = canvas.height;
-  if (width < 2 || height < 2) return;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  let source;
-  try { source = ctx.getImageData(0, 0, width, height); } catch { return; }
-  const src = source.data;
-  const output = ctx.createImageData(width, height);
-  const out = output.data;
-  const cx = width / 2;
-  const cy = height / 2;
-  const maxR = Math.hypot(cx, cy) || 1;
-  const ca = chromatic * 0.012;
-  for (let y = 0; y < height; y++) {
-    const ny = (y - cy) / maxR;
-    for (let x = 0; x < width; x++) {
-      const nx = (x - cx) / maxR;
-      const factor = 1 + distortion * 0.6 * (nx * nx + ny * ny);
-      const baseX = cx + (x - cx) * factor;
-      const baseY = cy + (y - cy) * factor;
-      const redX = ca ? cx + (baseX - cx) * (1 + ca) : baseX;
-      const redY = ca ? cy + (baseY - cy) * (1 + ca) : baseY;
-      const blueX = ca ? cx + (baseX - cx) * (1 - ca) : baseX;
-      const blueY = ca ? cy + (baseY - cy) * (1 - ca) : baseY;
-      const gi = (clamp(Math.round(baseY), 0, height - 1) * width + clamp(Math.round(baseX), 0, width - 1)) * 4;
-      const ri = (clamp(Math.round(redY), 0, height - 1) * width + clamp(Math.round(redX), 0, width - 1)) * 4;
-      const bi = (clamp(Math.round(blueY), 0, height - 1) * width + clamp(Math.round(blueX), 0, width - 1)) * 4;
-      const di = (y * width + x) * 4;
-      out[di] = src[ri];
-      out[di + 1] = src[gi + 1];
-      out[di + 2] = src[bi + 2];
-      out[di + 3] = 255;
-    }
-  }
-  ctx.putImageData(output, 0, 0);
-}
-
-function curveIsNeutral(points) {
-  if (!Array.isArray(points) || points.length !== 2) return false;
-  const [first, second] = points;
-  return Array.isArray(first) && Array.isArray(second)
-    && Math.abs(Number(first[0])) < 1e-6 && Math.abs(Number(first[1])) < 1e-6
-    && Math.abs(Number(second[0]) - 1) < 1e-6 && Math.abs(Number(second[1]) - 1) < 1e-6;
-}
-
-function colorDeltaIsNeutral(hex) {
-  const delta = colorDelta(hex);
-  return Math.abs(delta[0]) < 0.001 && Math.abs(delta[1]) < 0.001 && Math.abs(delta[2]) < 0.001;
-}
-
-// The per-pixel pass is the most expensive part of a preview. Skip it entirely
-// when every control that feeds it is still at its neutral value.
-function pixelGradeIsNeutral(settings, draft = false) {
-  const nonZero = key => Math.abs(Number(settings[key]) || 0) > 0.0001;
-  for (const key of [
-    'exposure', 'brightness', 'contrast', 'highlights', 'shadows', 'whites', 'blacks',
-    'temperature', 'tint', 'vibrance', 'saturation', 'colorBalance',
-    'fade', 'grain', 'vignette', 'lensCorrection'
-  ]) {
-    if (draft && key === 'grain') continue;
-    if (nonZero(key)) return false;
-  }
-  if (settings.maskType && settings.maskType !== 'none') return false;
-  if (!colorDeltaIsNeutral(settings.gradeShadows)
-    || !colorDeltaIsNeutral(settings.gradeMidtones)
-    || !colorDeltaIsNeutral(settings.gradeHighlights)
-    || !colorDeltaIsNeutral(settings.gradeGlobal)) return false;
-  for (const channel of MIXER_CHANNELS) {
-    const values = settings.mixer?.[channel.id];
-    if (values && (Number(values.hue) || Number(values.sat) || Number(values.lum))) return false;
-  }
-  const curves = settings.curves || {};
-  return curveIsNeutral(curves.rgb) && curveIsNeutral(curves.r) && curveIsNeutral(curves.g) && curveIsNeutral(curves.b);
-}
-
-function applyPixelGrade(ctx, width, height, settings, draft = false) {
-  if (pixelGradeIsNeutral(settings, draft)) return;
-  let pixels;
-  try { pixels = ctx.getImageData(0, 0, width, height); } catch { return; }
-  const data = pixels.data;
-  const luts = buildToneLuts(settings);
-  const temperature = clamp(Number(settings.temperature) || 0, -100, 100) / 100;
-  const tint = clamp(Number(settings.tint) || 0, -100, 100) / 100;
-  const vibrance = clamp(Number(settings.vibrance) || 0, -100, 100) / 100;
-  const saturation = clamp(Number(settings.saturation) || 0, -100, 100) / 100;
-  const highlights = clamp(Number(settings.highlights) || 0, -100, 100) / 100;
-  const shadows = clamp(Number(settings.shadows) || 0, -100, 100) / 100;
-  const fade = clamp(Number(settings.fade) || 0, 0, 100) / 100;
-  const grain = draft ? 0 : clamp(Number(settings.grain) || 0, 0, 100) / 100;
-  const vignette = clamp(Number(settings.vignette) || 0, -100, 100) / 100;
-  const lens = clamp(Number(settings.lensCorrection) || 0, -100, 100) / 100;
-  const hueAngle = clamp(Number(settings.colorBalance) || 0, -100, 100) / 100 * Math.PI;
-  const matrix = hueAngle ? hueMatrix(hueAngle) : null;
-
-  const grade = {
-    shadows: colorDelta(settings.gradeShadows),
-    midtones: colorDelta(settings.gradeMidtones),
-    highlights: colorDelta(settings.gradeHighlights),
-    global: colorDelta(settings.gradeGlobal),
-    amount: clamp(Number(settings.gradeBlending) || 0, 0, 100) / 100,
-    balance: clamp(Number(settings.gradeBalance) || 0, -100, 100) / 100
-  };
-
-  const mixerMode = settings.mixerMode === 'point' ? 'point' : settings.mixerMode === 'range' ? 'range' : 'hsl';
-  const mixerInner = mixerMode === 'point' ? 8 : mixerMode === 'range' ? 35 : 15;
-  const mixerOuter = mixerMode === 'point' ? 26 : mixerMode === 'range' ? 115 : 45;
-
-  const mixer = MIXER_CHANNELS
-    .map(channel => ({
-      center: channel.hue,
-      hue: clamp(Number(settings.mixer?.[channel.id]?.hue) || 0, -100, 100),
-      sat: clamp(Number(settings.mixer?.[channel.id]?.sat) || 0, -100, 100),
-      lum: clamp(Number(settings.mixer?.[channel.id]?.lum) || 0, -100, 100)
-    }))
-    .filter(channel => channel.hue || channel.sat || channel.lum);
-
-  const mask = settings.maskType && settings.maskType !== 'none' ? {
-    type: settings.maskType,
-    angle: (Number(settings.maskAngle) || 0) * Math.PI / 180,
-    position: clamp((Number(settings.maskPosition) ?? 50) / 100, 0, 1),
-    size: clamp((Number(settings.maskSize) ?? 60) / 100, 0.05, 2),
-    feather: clamp((Number(settings.maskFeather) ?? 50) / 100, 0.01, 1),
-    exposure: Math.pow(2, clamp(Number(settings.maskExposure) || 0, -100, 100) / 100),
-    contrast: 1 + clamp(Number(settings.maskContrast) || 0, -100, 100) / 100,
-    saturation: 1 + clamp(Number(settings.maskSaturation) || 0, -100, 100) / 100
-  } : null;
-
-  const cx = width / 2;
-  const cy = height / 2;
-  const maxR = Math.hypot(cx, cy) || 1;
-  const cosMask = mask ? Math.cos(mask.angle) : 0;
-  const sinMask = mask ? Math.sin(mask.angle) : 0;
-  const gradeHasColor = !colorDeltaIsNeutral(settings.gradeShadows)
-    || !colorDeltaIsNeutral(settings.gradeMidtones)
-    || !colorDeltaIsNeutral(settings.gradeHighlights)
-    || !colorDeltaIsNeutral(settings.gradeGlobal);
-  const gradeAmount = gradeHasColor ? grade.amount : 0;
-  const needsRadial = Boolean(vignette || lens);
-
-  // Exposure/contrast/curves alone are fully baked into the tone LUTs. Run a
-  // tight LUT-only loop for that very common case instead of the full grade.
-  const needsPerPixel = Boolean(
-    highlights || shadows || temperature || tint || vibrance || saturation
-    || matrix || mixer.length || gradeAmount || fade || grain || needsRadial || mask
-  );
-  if (!needsPerPixel) {
-    const lutR = luts.r;
-    const lutG = luts.g;
-    const lutB = luts.b;
-    for (let index = 0; index < data.length; index += 4) {
-      data[index] = lutR[data[index]];
-      data[index + 1] = lutG[data[index + 1]];
-      data[index + 2] = lutB[data[index + 2]];
-    }
-    ctx.putImageData(pixels, 0, 0);
-    return;
-  }
-
-  let seed = 0x9e3779b9;
-
-  for (let y = 0; y < height; y++) {
-    const ny = (y - cy) / maxR;
-    for (let x = 0; x < width; x++) {
-      const index = (y * width + x) * 4;
-      let red = luts.r[data[index]];
-      let green = luts.g[data[index + 1]];
-      let blue = luts.b[data[index + 2]];
-      const luma = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
-
-      if (highlights) {
-        const weight = smoothstep(0.5, 1, luma) * highlights * 0.55;
-        red += (highlights > 0 ? 255 - red : red) * weight;
-        green += (highlights > 0 ? 255 - green : green) * weight;
-        blue += (highlights > 0 ? 255 - blue : blue) * weight;
-      }
-      if (shadows) {
-        const weight = (1 - smoothstep(0, 0.5, luma)) * shadows * 0.55;
-        red += (shadows > 0 ? 255 - red : red) * weight;
-        green += (shadows > 0 ? 255 - green : green) * weight;
-        blue += (shadows > 0 ? 255 - blue : blue) * weight;
-      }
-      if (temperature) {
-        red += temperature * 34;
-        blue -= temperature * 34;
-      }
-      if (tint) {
-        green -= tint * 26;
-        red += tint * 8;
-        blue += tint * 8;
-      }
-
-      const maximum = Math.max(red, green, blue);
-      const minimum = Math.min(red, green, blue);
-      const pixelSaturation = maximum > 0 ? (maximum - minimum) / maximum : 0;
-      const factor = 1 + saturation + vibrance * (1 - pixelSaturation);
-      if (factor !== 1) {
-        const lum = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-        red = lum + (red - lum) * factor;
-        green = lum + (green - lum) * factor;
-        blue = lum + (blue - lum) * factor;
-      }
-
-      if (matrix) {
-        const nextRed = matrix[0] * red + matrix[1] * green + matrix[2] * blue;
-        const nextGreen = matrix[3] * red + matrix[4] * green + matrix[5] * blue;
-        const nextBlue = matrix[6] * red + matrix[7] * green + matrix[8] * blue;
-        red = nextRed;
-        green = nextGreen;
-        blue = nextBlue;
-      }
-
-      if (mixer.length) {
-        const hsl = rgbToHsl(clamp(red, 0, 255), clamp(green, 0, 255), clamp(blue, 0, 255));
-        let changed = false;
-        for (const channel of mixer) {
-          let distance = Math.abs(hsl.h - channel.center);
-          if (distance > 180) distance = 360 - distance;
-          const weight = 1 - smoothstep(mixerInner, mixerOuter, distance);
-          if (!weight) continue;
-          if (channel.hue) hsl.h = (hsl.h + channel.hue / 100 * 30 * weight + 360) % 360;
-          if (channel.sat) hsl.s = clamp(hsl.s * (1 + channel.sat / 100 * weight), 0, 1);
-          if (channel.lum) hsl.l = clamp(hsl.l + channel.lum / 100 * 0.25 * weight, 0, 1);
-          changed = true;
-        }
-        if (changed) {
-          const rgb = hslToRgb(hsl.h, hsl.s, hsl.l);
-          red = rgb[0];
-          green = rgb[1];
-          blue = rgb[2];
-        }
-      }
-
-      if (gradeAmount) {
-        const lum = clamp(luma, 0, 1);
-        let weightShadows = (1 - lum) * (1 - lum);
-        let weightHighlights = lum * lum;
-        const weightMidtones = Math.max(0, 1 - weightShadows - weightHighlights);
-        weightShadows *= 1 - grade.balance * 0.5;
-        weightHighlights *= 1 + grade.balance * 0.5;
-        red += (grade.global[0] + grade.shadows[0] * weightShadows + grade.midtones[0] * weightMidtones + grade.highlights[0] * weightHighlights) * gradeAmount;
-        green += (grade.global[1] + grade.shadows[1] * weightShadows + grade.midtones[1] * weightMidtones + grade.highlights[1] * weightHighlights) * gradeAmount;
-        blue += (grade.global[2] + grade.shadows[2] * weightShadows + grade.midtones[2] * weightMidtones + grade.highlights[2] * weightHighlights) * gradeAmount;
-      }
-
-      if (fade) {
-        const amount = fade * 0.34;
-        red = red * (1 - amount) + 128 * amount;
-        green = green * (1 - amount) + 128 * amount;
-        blue = blue * (1 - amount) + 128 * amount;
-      }
-
-      if (grain) {
-        seed ^= seed << 13;
-        seed ^= seed >>> 17;
-        seed ^= seed << 5;
-        const noise = ((seed >>> 0) / 4294967295 - 0.5) * grain * 70;
-        red += noise;
-        green += noise;
-        blue += noise;
-      }
-
-      if (needsRadial) {
-        const distance = Math.hypot(x - cx, y - cy) / maxR;
-        if (vignette) {
-          const amount = 1 - vignette * smoothstep(0.25, 1, distance) * 0.85;
-          red *= amount;
-          green *= amount;
-          blue *= amount;
-        }
-        if (lens) {
-          const amount = 1 + lens * smoothstep(0.25, 1, distance) * 0.6;
-          red *= amount;
-          green *= amount;
-          blue *= amount;
-        }
-      }
-
-      if (mask) {
-        let weight;
-        if (mask.type === 'linear') {
-          const px = x / width - 0.5;
-          const py = y / height - 0.5;
-          const projection = px * cosMask + py * sinMask;
-          const position = (mask.position - 0.5) * 1.2;
-          weight = smoothstep(position - mask.feather * 0.5, position + mask.feather * 0.5, projection);
-        } else {
-          const dx = x / width - 0.5;
-          const dy = y / height - 0.5;
-          const radius = Math.hypot(dx, dy);
-          weight = 1 - smoothstep(mask.size - mask.feather * 0.3, mask.size + mask.feather * 0.3, radius);
-        }
-        if (weight > 0) {
-          const lum = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-          let nextRed = (lum + (red - lum) * mask.saturation) * mask.exposure;
-          let nextGreen = (lum + (green - lum) * mask.saturation) * mask.exposure;
-          let nextBlue = (lum + (blue - lum) * mask.saturation) * mask.exposure;
-          nextRed = (nextRed - 128) * mask.contrast + 128;
-          nextGreen = (nextGreen - 128) * mask.contrast + 128;
-          nextBlue = (nextBlue - 128) * mask.contrast + 128;
-          red = red * (1 - weight) + nextRed * weight;
-          green = green * (1 - weight) + nextGreen * weight;
-          blue = blue * (1 - weight) + nextBlue * weight;
-        }
-      }
-
-      data[index] = clamp(red, 0, 255);
-      data[index + 1] = clamp(green, 0, 255);
-      data[index + 2] = clamp(blue, 0, 255);
-    }
-  }
-  ctx.putImageData(pixels, 0, 0);
-}
-
-let scratchCanvas = null;
-let scratchContext = null;
-
-function getScratchCanvas(width, height) {
-  if (!scratchCanvas) {
-    scratchCanvas = document.createElement('canvas');
-    scratchContext = scratchCanvas.getContext('2d', { willReadFrequently: true });
-  }
-  if (scratchCanvas.width !== width || scratchCanvas.height !== height) {
-    scratchCanvas.width = width;
-    scratchCanvas.height = height;
-  }
-  scratchContext.setTransform(1, 0, 0, 1, 0, 0);
-  scratchContext.filter = 'none';
-  scratchContext.clearRect(0, 0, width, height);
-  return scratchContext;
-}
-
-function applySharpen(canvas, settings, pixelScale = 1) {
-  const amount = clamp(Number(settings.sharpen) || 0, 0, 100) / 100;
-  if (!amount) return;
-  const radius = clamp(Number(settings.sharpenRadius) || 1, 0.3, 6) * pixelScale;
-  const threshold = clamp(Number(settings.sharpenMask) || 0, 0, 100) / 100 * 60;
-  const width = canvas.width;
-  const height = canvas.height;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const blurContext = getScratchCanvas(width, height);
-  blurContext.filter = `blur(${radius}px)`;
-  blurContext.drawImage(canvas, 0, 0);
-  let original;
-  let soft;
-  try {
-    original = ctx.getImageData(0, 0, width, height);
-    soft = blurContext.getImageData(0, 0, width, height);
-  } catch { return; }
-  const data = original.data;
-  const base = soft.data;
-  for (let index = 0; index < data.length; index += 4) {
-    const red = data[index] - base[index];
-    const green = data[index + 1] - base[index + 1];
-    const blue = data[index + 2] - base[index + 2];
-    if (Math.abs(red) < threshold && Math.abs(green) < threshold && Math.abs(blue) < threshold) continue;
-    data[index] = clamp(data[index] + red * amount * 1.5, 0, 255);
-    data[index + 1] = clamp(data[index + 1] + green * amount * 1.5, 0, 255);
-    data[index + 2] = clamp(data[index + 2] + blue * amount * 1.5, 0, 255);
-  }
-  ctx.putImageData(original, 0, 0);
-}
-
-function applyGlow(canvas, settings) {
-  const glow = clamp(Number(settings.glow) || 0, 0, 100) / 100;
-  const bloom = clamp(Number(settings.bloom) || 0, 0, 100) / 100;
-  if (!glow && !bloom) return;
-  const width = canvas.width;
-  const height = canvas.height;
-  const ctx = canvas.getContext('2d');
-  const radius = Math.max(4, Math.min(48, Math.round(Math.max(width, height) * 0.02)));
-  if (glow) {
-    const blurContext = getScratchCanvas(width, height);
-    blurContext.filter = `blur(${radius}px)`;
-    blurContext.drawImage(canvas, 0, 0);
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = glow * 0.55;
-    ctx.drawImage(scratchCanvas, 0, 0);
-    ctx.restore();
-  }
-  if (bloom) {
-    const blurContext = getScratchCanvas(width, height);
-    blurContext.filter = `brightness(1.5) contrast(1.7) blur(${radius}px)`;
-    blurContext.drawImage(canvas, 0, 0);
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = bloom * 0.7;
-    ctx.drawImage(scratchCanvas, 0, 0);
-    ctx.restore();
-  }
-}
+const fullCrop = () => ({ x: 0, y: 0, w: 1, h: 1 });
 
 export function createPhotoEditor({
   playerApi,
@@ -657,6 +78,7 @@ export function createPhotoEditor({
   onSaved
 }) {
   const byId = id => document.getElementById(id);
+  const renderCache = new RenderCache();
   const state = {
     open: false,
     token: 0,
@@ -665,13 +87,14 @@ export function createPhotoEditor({
     settings: defaultSettings(),
     tool: 'light',
     cropMode: false,
-    cropDraft: { x: 0, y: 0, w: 1, h: 1 },
+    cropDraft: fullCrop(),
     cropAspect: 'free',
     cropDrag: null,
     curveDrag: null,
     saving: false,
     previewFrame: 0,
     idleTimer: 0,
+    thumbTimer: 0,
     draft: false,
     sourceMax: 0,
     sourceDirect: false,
@@ -680,11 +103,24 @@ export function createPhotoEditor({
     panY: 0,
     panDrag: null,
     compareOn: false,
+    comparePercent: 50,
+    compareDrag: null,
     fitW: 0,
-    fitH: 0
+    fitH: 0,
+    base: { key: '', image: null, canvas: null },
+    history: [],
+    historyIndex: -1,
+    histogram: null,
+    autoSuggested: null,
+    lastRenderMs: 0
   };
 
   let viewPadding = null;
+  const draftCanvas = document.createElement('canvas');
+
+  /* ------------------------------------------------------------------ */
+  /* Geometry + base rendering                                           */
+  /* ------------------------------------------------------------------ */
 
   function measureViewPadding() {
     const styles = getComputedStyle(editView);
@@ -725,32 +161,42 @@ export function createPhotoEditor({
     }
   }
 
-  function drawEditedImage(canvas, imageElement, settings, { maxDim = PREVIEW_MAX, showFull = false, skipHeavy = false } = {}) {
-    const { rotation, rotatedW, rotatedH } = geometryFor(settings, imageElement);
-    const crop = showFull ? { x: 0, y: 0, w: 1, h: 1 } : normalizeCrop(settings.crop || { x: 0, y: 0, w: 1, h: 1 });
-    const cropX = crop.x * rotatedW;
-    const cropY = crop.y * rotatedH;
-    const outW = Math.max(1, Math.round(crop.w * rotatedW));
-    const outH = Math.max(1, Math.round(crop.h * rotatedH));
-    const scale = Math.min(1, maxDim / Math.max(outW, outH));
+  function outputSize(image, settings, maxDim, showFull) {
+    const { rotatedW, rotatedH } = geometryFor(settings, image);
+    const crop = showFull ? fullCrop() : normalizeCrop(settings.crop || fullCrop());
+    const cropW = Math.max(1, crop.w * rotatedW);
+    const cropH = Math.max(1, crop.h * rotatedH);
+    const scale = Math.min(1, maxDim / Math.max(cropW, cropH));
+    return {
+      width: Math.max(1, Math.round(cropW * scale)),
+      height: Math.max(1, Math.round(cropH * scale)),
+      cropX: crop.x * rotatedW,
+      cropY: crop.y * rotatedH,
+      scale,
+      rotatedW,
+      rotatedH
+    };
+  }
 
-    const nextWidth = Math.max(1, Math.round(outW * scale));
-    const nextHeight = Math.max(1, Math.round(outH * scale));
-    // Resizing a canvas resets its backing store and context state, so only
-    // touch the attributes when the output size actually changes.
-    if (canvas.width !== nextWidth || canvas.height !== nextHeight) {
-      canvas.width = nextWidth;
-      canvas.height = nextHeight;
+  // Renders rotation / flip / straighten / perspective / crop / scale into a
+  // canvas. No colour work happens here, which is what makes caching possible:
+  // moving a tonal slider reuses this bitmap untouched.
+  function drawBase(canvas, image, settings, { maxDim = PREVIEW_MAX, showFull = false } = {}) {
+    const geometry = outputSize(image, settings, maxDim, showFull);
+    const { width, height, cropX, cropY, scale, rotatedW, rotatedH } = geometry;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
     }
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, width, height);
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.translate(-cropX * scale, -cropY * scale);
     ctx.scale(scale, scale);
-    applyRotation(ctx, rotation, rotatedW, rotatedH);
+    applyRotation(ctx, geometry.rotation, rotatedW, rotatedH);
     if (settings.flipH) {
       ctx.translate(rotatedW, 0);
       ctx.scale(-1, 1);
@@ -769,24 +215,41 @@ export function createPhotoEditor({
     const shearY = clamp((Number(settings.perspectiveV) || 0) / 100, -1, 1) * 0.35;
     if (shearX || shearY) ctx.transform(1, shearY, shearX, 1, 0, 0);
     ctx.translate(-rotatedW / 2, -rotatedH / 2);
-    const pixelScale = Math.max(1, Math.max(canvas.width, canvas.height) / PREVIEW_MAX);
-    const blurPx = skipHeavy ? 0
-      : (clamp((Number(settings.blur) || 0) / 100 * 10, 0, 10) + clamp((Number(settings.denoise) || 0) / 100 * 1.6, 0, 1.6)) * pixelScale;
-    if (blurPx) ctx.filter = `blur(${blurPx.toFixed(2)}px)`;
-    ctx.drawImage(imageElement, 0, 0);
+    ctx.drawImage(image, 0, 0);
     ctx.restore();
-
-    // While a slider is being dragged, skip the most expensive passes; the
-    // idle timer below renders them once the user pauses.
-    if (!skipHeavy) {
-      applyOptics(canvas, settings);
-      applyPixelGrade(ctx, canvas.width, canvas.height, settings, false);
-      applySharpen(canvas, settings, pixelScale);
-      applyGlow(canvas, settings);
-    } else {
-      applyPixelGrade(ctx, canvas.width, canvas.height, settings, true);
-    }
+    return geometry;
   }
+
+  function baseKey(image, settings, maxDim, showFull) {
+    return [
+      maxDim, showFull ? 1 : 0, image ? 'img' : 'none',
+      settings.rotation, settings.flipH ? 1 : 0, settings.flipV ? 1 : 0,
+      settings.straighten, settings.scale, settings.perspectiveH, settings.perspectiveV,
+      showFull ? 'full' : JSON.stringify(normalizeCrop(settings.crop || fullCrop()))
+    ].join('|');
+  }
+
+  function getBaseCanvas(image, settings, maxDim, showFull) {
+    const key = baseKey(image, settings, maxDim, showFull);
+    if (state.base.image === image && state.base.key === key && state.base.canvas) {
+      return state.base.canvas;
+    }
+    const canvas = state.base.canvas || document.createElement('canvas');
+    drawBase(canvas, image, settings, { maxDim, showFull });
+    // The canvas object is reused, so any cached analysis of its old pixels
+    // (the dehaze transmission map) has to be dropped.
+    renderCache.clear();
+    state.base = { key, image, canvas };
+    return canvas;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Preview rendering                                                   */
+  /* ------------------------------------------------------------------ */
+
+  const ZOOM_MIN = 1;
+  const ZOOM_MAX = 8;
+  const ZOOM_STEP = 1.5;
 
   function fitCanvasToView() {
     if (!viewPadding) measureViewPadding();
@@ -810,10 +273,6 @@ export function createPhotoEditor({
     applyViewTransform();
     updateCropBox();
   }
-
-  const ZOOM_MIN = 1;
-  const ZOOM_MAX = 8;
-  const ZOOM_STEP = 1.5;
 
   function applyViewTransform() {
     const wrap = byId('editCanvasWrap');
@@ -867,88 +326,61 @@ export function createPhotoEditor({
     applyViewTransform();
   }
 
-  function compareSettings() {
-    const settings = defaultSettings();
-    for (const key of ['rotation', 'flipH', 'flipV', 'straighten', 'perspectiveH', 'perspectiveV', 'scale', 'crop']) {
-      settings[key] = state.settings[key];
-    }
-    return settings;
-  }
-
-  function showCompare(on) {
-    if (!state.open) return;
-    if (on && !state.image) return;
-    const canvas = byId('editCompareCanvas');
-    if (!canvas) return;
-    state.compareOn = on;
-    const button = byId('editCompare');
-    button?.classList.toggle('active', on);
-    button?.setAttribute('aria-pressed', String(on));
-    byId('editView')?.classList.toggle('comparing', on);
-    if (!on) {
-      canvas.classList.remove('visible');
-      return;
-    }
-    drawEditedImage(canvas, state.image, compareSettings(), {
-      // Render at full preview resolution. The overlay is stretched to the
-      // visible canvas, so this stays sharp even if a draft render is pending.
-      maxDim: PREVIEW_MAX,
-      showFull: state.cropMode,
-      skipHeavy: true
-    });
-    canvas.classList.add('visible');
-  }
-
-  function onViewPointerDown(event) {
-    if (!state.open || state.cropMode || event.button !== 0) return;
-    if (state.viewZoom <= 1.001) return;
-    if (event.target instanceof Element && event.target.closest('button')) return;
-    state.panDrag = { x: event.clientX, y: event.clientY, panX: state.panX, panY: state.panY };
-    byId('editCanvasWrap')?.classList.add('panning');
-    event.preventDefault();
-  }
-
-  function onViewPointerMove(event) {
-    if (!state.panDrag) return;
-    state.panX = state.panDrag.panX + (event.clientX - state.panDrag.x);
-    state.panY = state.panDrag.panY + (event.clientY - state.panDrag.y);
-    applyViewTransform();
-  }
-
-  function onViewPointerUp() {
-    if (!state.panDrag) return;
-    state.panDrag = null;
-    byId('editCanvasWrap')?.classList.remove('panning');
-  }
-
-  function onViewWheel(event) {
-    if (!state.open || state.cropMode) return;
-    event.preventDefault();
-    const factor = Math.exp(-event.deltaY * 0.0015);
-    setViewZoom(state.viewZoom * factor, { x: event.clientX, y: event.clientY });
-  }
-
-  function onViewDoubleClick(event) {
-    if (!state.open || state.cropMode) return;
-    if (event.target instanceof Element && event.target.closest('button')) return;
-    if (state.viewZoom > 1.001) resetViewZoom();
-    else setViewZoom(2.2, { x: event.clientX, y: event.clientY });
-  }
-
   function renderPreview() {
     if (!state.image) return;
     const draft = state.draft;
-    drawEditedImage(editCanvas, state.image, state.settings, {
-      maxDim: draft ? DRAFT_MAX : PREVIEW_MAX,
-      showFull: state.cropMode,
-      skipHeavy: draft
-    });
+    // The preview canvas keeps a stable size in both modes so the photo never
+    // jumps while a slider is being dragged. Drafts simply do the colour work
+    // on a smaller bitmap and scale it up.
+    const base = getBaseCanvas(state.image, state.settings, PREVIEW_MAX, state.cropMode);
+    if (editCanvas.width !== base.width || editCanvas.height !== base.height) {
+      editCanvas.width = base.width;
+      editCanvas.height = base.height;
+    }
+    const ctx = editCanvas.getContext('2d', { willReadFrequently: true });
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const pixelScale = Math.max(1, Math.max(base.width, base.height) / PREVIEW_MAX);
+    const started = performance.now();
+    if (draft) {
+      const scale = Math.min(1, DRAFT_MAX / Math.max(base.width, base.height));
+      const draftWidth = Math.max(2, Math.round(base.width * scale));
+      const draftHeight = Math.max(2, Math.round(base.height * scale));
+      if (draftCanvas.width !== draftWidth || draftCanvas.height !== draftHeight) {
+        draftCanvas.width = draftWidth;
+        draftCanvas.height = draftHeight;
+      }
+      const draftCtx = draftCanvas.getContext('2d', { willReadFrequently: true });
+      draftCtx.setTransform(1, 0, 0, 1, 0, 0);
+      draftCtx.imageSmoothingEnabled = true;
+      draftCtx.imageSmoothingQuality = 'high';
+      draftCtx.clearRect(0, 0, draftWidth, draftHeight);
+      draftCtx.drawImage(base, 0, 0, draftWidth, draftHeight);
+      renderAdjusted(draftCanvas, state.settings, {
+        draft: true,
+        pixelScale,
+        cache: renderCache,
+        baseCanvas: base
+      });
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.clearRect(0, 0, editCanvas.width, editCanvas.height);
+      ctx.drawImage(draftCanvas, 0, 0, editCanvas.width, editCanvas.height);
+    } else {
+      ctx.clearRect(0, 0, editCanvas.width, editCanvas.height);
+      ctx.drawImage(base, 0, 0);
+      renderAdjusted(editCanvas, state.settings, {
+        draft: false,
+        pixelScale,
+        cache: renderCache,
+        baseCanvas: base
+      });
+    }
+    state.lastRenderMs = performance.now() - started;
     fitCanvasToView();
+    if (!draft) updateHistogram();
   }
 
   function schedulePreview({ draft = false } = {}) {
-    // Any edit change while the original is being previewed returns to the
-    // edited version immediately, so the user keeps seeing what they change.
     if (state.compareOn) showCompare(false);
     state.draft = draft;
     cancelAnimationFrame(state.previewFrame);
@@ -964,6 +396,128 @@ export function createPhotoEditor({
       }, PREVIEW_IDLE);
     }
   }
+
+  /* ------------------------------------------------------------------ */
+  /* Histogram + presets thumbnails                                      */
+  /* ------------------------------------------------------------------ */
+
+  function updateHistogram() {
+    if (!state.open) return;
+    const step = Math.max(3, Math.round(Math.max(editCanvas.width, editCanvas.height) / 380));
+    const hist = analyzeImage(editCanvas, step);
+    if (!hist) return;
+    state.histogram = hist.hist;
+    drawHistogramCanvas(byId('editHistogram'), hist.hist);
+    if (state.tool === 'curve') drawCurveEditor();
+  }
+
+  function analyzeCurrent() {
+    if (!state.image) return null;
+    const canvas = document.createElement('canvas');
+    drawBase(canvas, state.image, state.settings, { maxDim: 360, showFull: false });
+    return analyzeImage(canvas, 2);
+  }
+
+  function autoValues() {
+    const values = autoSettingsFrom(analyzeCurrent());
+    state.autoSuggested = values;
+    return values;
+  }
+
+  function presetSettings(name) {
+    const settings = defaultSettings();
+    for (const key of GEOMETRY_KEYS) {
+      settings[key] = state.settings[key] ? JSON.parse(JSON.stringify(state.settings[key])) : state.settings[key];
+    }
+    if (name === 'auto') {
+      Object.assign(settings, state.autoSuggested || autoValues());
+    } else {
+      Object.assign(settings, PRESETS[name] || {});
+    }
+    settings.filter = name;
+    return settings;
+  }
+
+  function scheduleThumbnails() {
+    clearTimeout(state.thumbTimer);
+    state.thumbTimer = setTimeout(buildPresetThumbnails, 220);
+  }
+
+  // Real thumbnails make the preset grid readable at a glance. Each one is a
+  // tiny draft render of the actual photo, which costs only a few milliseconds.
+  function buildPresetThumbnails() {
+    if (!state.open || !state.image) return;
+    const buttons = [...document.querySelectorAll('[data-filter]')];
+    if (!buttons.length) return;
+    const analysis = analyzeCurrent();
+    if (analysis) state.autoSuggested = autoSettingsFrom(analysis);
+    const thumbSize = 150;
+    const canvas = document.createElement('canvas');
+    for (const button of buttons) {
+      const name = button.dataset.filter;
+      if (!name) continue;
+      const settings = presetSettings(name);
+      drawBase(canvas, state.image, settings, { maxDim: thumbSize, showFull: false });
+      renderAdjusted(canvas, settings, { draft: true, pixelScale: 1, cache: null, baseCanvas: canvas });
+      let url = '';
+      try { url = canvas.toDataURL('image/jpeg', 0.72); } catch { continue; }
+      if (!url) continue;
+      button.style.backgroundImage = `linear-gradient(180deg, rgba(0,0,0,.06), rgba(0,0,0,.62)), url("${url}")`;
+      button.classList.add('has-thumb');
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* History                                                             */
+  /* ------------------------------------------------------------------ */
+
+  function snapshot() {
+    return JSON.parse(JSON.stringify(state.settings));
+  }
+
+  function syncHistoryButtons() {
+    const undo = byId('editUndo');
+    const redo = byId('editRedo');
+    if (undo) undo.disabled = state.historyIndex <= 0;
+    if (redo) redo.disabled = state.historyIndex >= state.history.length - 1;
+  }
+
+  function pushHistory() {
+    if (!state.open) return;
+    const next = snapshot();
+    const current = state.history[state.historyIndex];
+    if (current && JSON.stringify(current) === JSON.stringify(next)) return;
+    state.history = state.history.slice(0, state.historyIndex + 1);
+    state.history.push(next);
+    if (state.history.length > HISTORY_LIMIT) state.history.shift();
+    state.historyIndex = state.history.length - 1;
+    syncHistoryButtons();
+  }
+
+  function restoreHistory(index) {
+    if (!state.open) return;
+    const target = state.history[index];
+    if (!target) return;
+    state.historyIndex = index;
+    state.settings = JSON.parse(JSON.stringify(target));
+    state.cropDraft = normalizeCrop(state.settings.crop || fullCrop());
+    if (state.tool === 'geometry') updateCropBox();
+    syncAll();
+    schedulePreview();
+    syncHistoryButtons();
+  }
+
+  function undo() {
+    if (state.historyIndex > 0) restoreHistory(state.historyIndex - 1);
+  }
+
+  function redo() {
+    if (state.historyIndex < state.history.length - 1) restoreHistory(state.historyIndex + 1);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* UI sync                                                             */
+  /* ------------------------------------------------------------------ */
 
   function formatAdjust(input, value) {
     const suffix = input.dataset.suffix || '';
@@ -981,7 +535,62 @@ export function createPhotoEditor({
       input.value = String(value);
       const output = input.parentElement.querySelector('output');
       if (output) output.textContent = formatAdjust(input, value);
+      refreshSlider(input);
     }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Slider chrome                                                       */
+  /* ------------------------------------------------------------------ */
+
+  // Filled track: sliders grow a bright segment between the default position
+  // and the thumb, so a glance tells you what was pushed up or pulled down.
+  function updateSliderFill(input) {
+    const min = Number(input.min);
+    const max = Number(input.max);
+    const value = Number(input.value);
+    if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return;
+    const percent = (clamp(value, min, max) - min) / (max - min) * 100;
+    const bipolar = min < 0 && max > 0;
+    const zero = bipolar ? (0 - min) / (max - min) * 100 : 0;
+    input.style.setProperty('--fill-a', `${bipolar ? Math.min(zero, percent) : 0}%`);
+    input.style.setProperty('--fill-b', `${bipolar ? Math.max(zero, percent) : percent}%`);
+  }
+
+  // Neutral value for any slider row: regular adjustments come from the plugin
+  // defaults, mixer sliders are always centred on zero.
+  function sliderDefault(input) {
+    const key = input.dataset.adjust;
+    if (key && SLIDER_DEFAULTS[key] !== undefined) return SLIDER_DEFAULTS[key];
+    if (input.dataset.mixerAdjust) return 0;
+    return undefined;
+  }
+
+  function refreshSlider(input) {
+    updateSliderFill(input);
+    const label = input.closest('.edit-slider');
+    if (!label) return;
+    const fallback = sliderDefault(input);
+    if (fallback === undefined) return;
+    label.classList.toggle('is-modified', Number(input.value) !== Number(fallback));
+  }
+
+  // Double-clicking any slider row puts that one control back to neutral.
+  function resetSlider(input) {
+    const fallback = sliderDefault(input);
+    if (fallback === undefined || Number(input.value) === Number(fallback)) return;
+    input.value = String(fallback);
+    const adjustKey = input.dataset.adjust;
+    if (adjustKey) state.settings[adjustKey] = fallback;
+    const mixerKey = input.dataset.mixerAdjust;
+    if (mixerKey) state.settings.mixer[state.settings.mixerChannel][mixerKey] = fallback;
+    state.settings.filter = 'original';
+    const output = input.parentElement.querySelector('output');
+    if (output) output.textContent = formatAdjust(input, fallback);
+    refreshSlider(input);
+    syncFilterButtons();
+    schedulePreview();
+    pushHistory();
   }
 
   function syncMixer() {
@@ -998,18 +607,31 @@ export function createPhotoEditor({
       input.value = String(value);
       const output = input.parentElement.querySelector('output');
       if (output) output.textContent = String(value);
+      refreshSlider(input);
     }
   }
 
   function syncGrading() {
     for (const input of document.querySelectorAll('[data-grade]')) {
-      input.value = state.settings[input.dataset.grade] || DEFAULT_GRADE;
+      input.value = state.settings[input.dataset.grade] || '#808080';
     }
   }
 
   function syncMaskTypes() {
     for (const button of document.querySelectorAll('[data-mask-type]')) {
       button.classList.toggle('active', button.dataset.maskType === state.settings.maskType);
+    }
+    for (const button of document.querySelectorAll('[data-mask-invert]')) {
+      button.classList.toggle('active', button.dataset.maskInvert === String(Boolean(state.settings.maskInvert)));
+    }
+    // The shape and adjustment controls do nothing until a mask exists, so they
+    // are visibly disabled instead of quietly ignoring every drag.
+    const active = Boolean(state.settings.maskType) && state.settings.maskType !== 'none';
+    for (const id of ['maskControls', 'maskAdjust']) {
+      byId(id)?.classList.toggle('is-disabled', !active);
+    }
+    for (const input of document.querySelectorAll('[data-adjust^="mask"]')) {
+      input.disabled = !active;
     }
   }
 
@@ -1032,34 +654,25 @@ export function createPhotoEditor({
     syncMaskTypes();
     syncCurveChannels();
     syncFilterButtons();
+    syncHistoryButtons();
     if (state.tool === 'curve') drawCurveEditor();
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Tone curve editor                                                   */
+  /* ------------------------------------------------------------------ */
+
   function curvePoints() {
     return state.settings.curves[state.settings.curveChannel] || [[0, 0], [1, 1]];
-  }
-
-  function sampleCurve(points, x) {
-    if (!points.length) return x;
-    if (x <= points[0][0]) return points[0][1];
-    if (x >= points[points.length - 1][0]) return points[points.length - 1][1];
-    for (let index = 0; index < points.length - 1; index++) {
-      if (x >= points[index][0] && x <= points[index + 1][0]) {
-        const span = points[index + 1][0] - points[index][0] || 1;
-        const t = (x - points[index][0]) / span;
-        return points[index][1] + (points[index + 1][1] - points[index][1]) * t;
-      }
-    }
-    return x;
   }
 
   function drawCurveEditor() {
     const canvas = byId('curveCanvas');
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
     const cssWidth = Math.max(160, Math.round(rect.width || 320));
-    const cssHeight = 118;
+    const cssHeight = Math.max(90, Math.round(rect.height || 130));
     if (canvas.width !== Math.round(cssWidth * dpr) || canvas.height !== Math.round(cssHeight * dpr)) {
       canvas.width = Math.round(cssWidth * dpr);
       canvas.height = Math.round(cssHeight * dpr);
@@ -1070,9 +683,16 @@ export function createPhotoEditor({
     const pad = CURVE_PAD;
     const width = cssWidth - pad * 2;
     const height = cssHeight - pad * 2;
-    ctx.fillStyle = 'rgba(0, 0, 0, .28)';
+
+    ctx.fillStyle = 'rgba(0, 0, 0, .30)';
     ctx.fillRect(pad, pad, width, height);
-    ctx.strokeStyle = 'rgba(255, 255, 255, .08)';
+    if (state.histogram) {
+      ctx.save();
+      ctx.globalAlpha = 0.42;
+      paintHistogram(ctx, state.histogram, pad, pad, width, height, { rgb: false });
+      ctx.restore();
+    }
+    ctx.strokeStyle = 'rgba(255, 255, 255, .07)';
     ctx.lineWidth = 1;
     for (let index = 0; index <= 4; index++) {
       const x = pad + width * index / 4;
@@ -1080,23 +700,27 @@ export function createPhotoEditor({
       ctx.beginPath(); ctx.moveTo(x, pad); ctx.lineTo(x, pad + height); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(pad + width, y); ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(255, 255, 255, .12)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, .10)';
     ctx.beginPath();
     ctx.moveTo(pad, pad + height);
     ctx.lineTo(pad + width, pad);
     ctx.stroke();
+
     const points = curvePoints();
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 1.6;
+    const sample = curveSampler(points);
+    const channel = state.settings.curveChannel;
+    ctx.strokeStyle = channel === 'r' ? '#ff8a8a' : channel === 'g' ? '#8dffab' : channel === 'b' ? '#8fb5ff' : '#ffffff';
+    ctx.lineWidth = 1.7;
     ctx.beginPath();
-    for (let index = 0; index <= 120; index++) {
-      const x = index / 120;
-      const y = sampleCurve(points, x);
+    for (let index = 0; index <= 160; index++) {
+      const x = index / 160;
+      const y = sample(x);
       const px = pad + x * width;
       const py = pad + (1 - y) * height;
       if (!index) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.stroke();
+
     for (const point of points) {
       const px = pad + point[0] * width;
       const py = pad + (1 - point[1]) * height;
@@ -1163,7 +787,9 @@ export function createPhotoEditor({
   }
 
   function onCurvePointerUp() {
+    if (state.curveDrag === null) return;
     state.curveDrag = null;
+    pushHistory();
   }
 
   function onCurveDoubleClick(event) {
@@ -1175,6 +801,7 @@ export function createPhotoEditor({
     points.splice(index, 1);
     drawCurveEditor();
     schedulePreview();
+    pushHistory();
     event.preventDefault();
   }
 
@@ -1183,24 +810,148 @@ export function createPhotoEditor({
     state.settings.curves[state.settings.curveChannel] = [[0, 0], [1, 1]];
     drawCurveEditor();
     schedulePreview();
+    pushHistory();
   }
 
-  function setTool(tool) {
+  /* ------------------------------------------------------------------ */
+  /* Compare (draggable split)                                           */
+  /* ------------------------------------------------------------------ */
+
+  function applyCompareClip() {
+    const canvas = byId('editCompareCanvas');
+    const divider = byId('editCompareDivider');
+    const percent = clamp(state.comparePercent, 3, 97);
+    if (canvas) canvas.style.clipPath = `inset(0 ${100 - percent}% 0 0)`;
+    if (divider) {
+      divider.style.left = `${percent}%`;
+      divider.setAttribute('aria-valuenow', String(Math.round(percent)));
+    }
+  }
+
+  function drawCompare() {
+    const canvas = byId('editCompareCanvas');
+    if (!canvas || !state.compareOn || !state.image) return;
+    const width = editCanvas.width;
+    const height = editCanvas.height;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    const base = getBaseCanvas(state.image, state.settings, PREVIEW_MAX, state.cropMode);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(base, 0, 0, width, height);
+    applyCompareClip();
+  }
+
+  function showCompare(on) {
     if (!state.open) return;
-    if (state.cropMode && tool !== 'geometry') exitCropMode(false);
-    state.tool = tool;
-    for (const button of editTabs.querySelectorAll('button')) button.classList.toggle('active', button.dataset.tool === tool);
-    for (const panel of document.querySelectorAll('[data-panel]')) panel.classList.toggle('hidden', panel.dataset.panel !== tool);
-    if (tool === 'mixer') syncMixer();
-    if (tool === 'curve') { syncCurveChannels(); drawCurveEditor(); }
-    if (tool === 'geometry' && state.cropMode) {
-      cropLayer.classList.remove('hidden');
-      renderPreview();
-      updateCropBox();
+    if (on && !state.image) return;
+    const canvas = byId('editCompareCanvas');
+    const divider = byId('editCompareDivider');
+    if (!canvas || !divider) return;
+    state.compareOn = on;
+    const button = byId('editCompare');
+    button?.classList.toggle('active', on);
+    button?.setAttribute('aria-pressed', String(on));
+    byId('editView')?.classList.toggle('comparing', on);
+    if (!on) {
+      canvas.classList.remove('visible');
+      divider.classList.add('hidden');
+      state.compareDrag = null;
       return;
     }
-    cropLayer.classList.add('hidden');
-    renderPreview();
+    drawCompare();
+    canvas.classList.add('visible');
+    divider.classList.remove('hidden');
+    applyCompareClip();
+  }
+
+  function onComparePointerDown(event) {
+    if (!state.open || !state.compareOn || event.button !== 0) return;
+    state.compareDrag = true;
+    const divider = byId('editCompareDivider');
+    divider?.classList.add('dragging');
+    event.preventDefault();
+    event.stopPropagation();
+    try { divider?.setPointerCapture(event.pointerId); } catch {}
+  }
+
+  function onComparePointerMove(event) {
+    if (!state.compareDrag) return;
+    const wrap = byId('editCanvasWrap');
+    if (!wrap) return;
+    const rect = wrap.getBoundingClientRect();
+    if (!rect.width) return;
+    state.comparePercent = clamp((event.clientX - rect.left) / rect.width * 100, 3, 97);
+    applyCompareClip();
+  }
+
+  function onComparePointerUp() {
+    if (!state.compareDrag) return;
+    state.compareDrag = false;
+    byId('editCompareDivider')?.classList.remove('dragging');
+  }
+
+  function resetCompare(event) {
+    if (!state.open) return;
+    state.comparePercent = 50;
+    applyCompareClip();
+    event?.preventDefault();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* View zoom / pan                                                     */
+  /* ------------------------------------------------------------------ */
+
+  function onViewPointerDown(event) {
+    if (!state.open || state.cropMode || event.button !== 0) return;
+    if (state.viewZoom <= 1.001) return;
+    if (event.target instanceof Element && event.target.closest('button, .edit-compare-divider')) return;
+    state.panDrag = { x: event.clientX, y: event.clientY, panX: state.panX, panY: state.panY };
+    byId('editCanvasWrap')?.classList.add('panning');
+    event.preventDefault();
+  }
+
+  function onViewPointerMove(event) {
+    if (!state.panDrag) return;
+    state.panX = state.panDrag.panX + (event.clientX - state.panDrag.x);
+    state.panY = state.panDrag.panY + (event.clientY - state.panDrag.y);
+    applyViewTransform();
+  }
+
+  function onViewPointerUp() {
+    if (!state.panDrag) return;
+    state.panDrag = null;
+    byId('editCanvasWrap')?.classList.remove('panning');
+  }
+
+  function onViewWheel(event) {
+    if (!state.open || state.cropMode) return;
+    event.preventDefault();
+    const factor = Math.exp(-event.deltaY * 0.0015);
+    setViewZoom(state.viewZoom * factor, { x: event.clientX, y: event.clientY });
+  }
+
+  function onViewDoubleClick(event) {
+    if (!state.open || state.cropMode) return;
+    if (event.target instanceof Element && event.target.closest('button, .edit-compare-divider')) return;
+    if (state.viewZoom > 1.001) resetViewZoom();
+    else setViewZoom(2.2, { x: event.clientX, y: event.clientY });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Crop + transform                                                    */
+  /* ------------------------------------------------------------------ */
+
+  function updateCropBox() {
+    if (!cropBox) return;
+    const draft = state.cropDraft;
+    cropBox.style.left = `${draft.x * 100}%`;
+    cropBox.style.top = `${draft.y * 100}%`;
+    cropBox.style.width = `${draft.w * 100}%`;
+    cropBox.style.height = `${draft.h * 100}%`;
   }
 
   function enterCropMode() {
@@ -1208,7 +959,7 @@ export function createPhotoEditor({
     if (state.compareOn) showCompare(false);
     resetViewZoom();
     state.cropMode = true;
-    state.cropDraft = normalizeCrop(state.settings.crop || { x: 0, y: 0, w: 1, h: 1 });
+    state.cropDraft = normalizeCrop(state.settings.crop || fullCrop());
     state.cropAspect = 'free';
     for (const button of document.querySelectorAll('.edit-aspect')) button.classList.toggle('active', button.dataset.aspect === 'free');
     cropLayer.classList.remove('hidden');
@@ -1221,14 +972,6 @@ export function createPhotoEditor({
     state.cropDrag = null;
     cropLayer.classList.add('hidden');
     if (render) renderPreview();
-  }
-
-  function updateCropBox() {
-    const draft = state.cropDraft;
-    cropBox.style.left = `${draft.x * 100}%`;
-    cropBox.style.top = `${draft.y * 100}%`;
-    cropBox.style.width = `${draft.w * 100}%`;
-    cropBox.style.height = `${draft.h * 100}%`;
   }
 
   function cropAspectValue() {
@@ -1376,71 +1119,140 @@ export function createPhotoEditor({
     const isFull = draft.x <= 0.001 && draft.y <= 0.001 && draft.w >= 0.999 && draft.h >= 0.999;
     showCompare(false);
     state.settings.crop = isFull ? null : draft;
-    state.cropDraft = normalizeCrop(state.settings.crop || { x: 0, y: 0, w: 1, h: 1 });
+    state.cropDraft = normalizeCrop(state.settings.crop || fullCrop());
     exitCropMode();
+    pushHistory();
+    scheduleThumbnails();
     showToast(isFull ? 'Crop cleared' : 'Crop applied');
   }
 
   function clearCrop() {
     if (!state.open) return;
     state.settings.crop = null;
-    state.cropDraft = { x: 0, y: 0, w: 1, h: 1 };
+    state.cropDraft = fullCrop();
     updateCropBox();
     schedulePreview();
+    pushHistory();
+    scheduleThumbnails();
     showToast('Crop cleared');
   }
 
   function rotateEdit(direction) {
     if (!state.open) return;
+    const crop = state.settings.crop ? normalizeCrop(state.settings.crop) : null;
     state.settings.rotation = ((state.settings.rotation + (direction === 'left' ? -90 : 90)) % 360 + 360) % 360;
-    state.settings.crop = null;
-    state.cropDraft = { x: 0, y: 0, w: 1, h: 1 };
+    // Rotating the image would otherwise move the kept area, so the crop rect
+    // is rotated with it. Geometry is never silently lost.
+    if (crop) {
+      state.settings.crop = direction === 'left'
+        ? { x: crop.y, y: 1 - (crop.x + crop.w), w: crop.h, h: crop.w }
+        : { x: 1 - (crop.y + crop.h), y: crop.x, w: crop.h, h: crop.w };
+    }
+    state.cropDraft = normalizeCrop(state.settings.crop || fullCrop());
     schedulePreview();
+    pushHistory();
+    scheduleThumbnails();
     if (state.cropMode) updateCropBox();
   }
 
   function flipEdit(axis) {
     if (!state.open) return;
+    const crop = state.settings.crop ? normalizeCrop(state.settings.crop) : null;
     if (axis === 'h') state.settings.flipH = !state.settings.flipH;
     else state.settings.flipV = !state.settings.flipV;
-    state.settings.crop = null;
-    state.cropDraft = { x: 0, y: 0, w: 1, h: 1 };
+    // Mirror the crop rect so the same part of the photo stays visible.
+    if (crop) {
+      state.settings.crop = axis === 'h'
+        ? { x: 1 - (crop.x + crop.w), y: crop.y, w: crop.w, h: crop.h }
+        : { x: crop.x, y: 1 - (crop.y + crop.h), w: crop.w, h: crop.h };
+    }
+    state.cropDraft = normalizeCrop(state.settings.crop || fullCrop());
     schedulePreview();
+    pushHistory();
+    scheduleThumbnails();
     if (state.cropMode) updateCropBox();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Presets, auto and reset                                             */
+  /* ------------------------------------------------------------------ */
+
+  function setTool(tool) {
+    if (!state.open) return;
+    const wasCropping = state.cropMode;
+    if (wasCropping && tool !== 'geometry') exitCropMode(false);
+    state.tool = tool;
+    for (const button of editTabs.querySelectorAll('button')) button.classList.toggle('active', button.dataset.tool === tool);
+    for (const panel of document.querySelectorAll('[data-panel]')) panel.classList.toggle('hidden', panel.dataset.panel !== tool);
+    if (tool === 'mixer') syncMixer();
+    if (tool === 'curve') { syncCurveChannels(); drawCurveEditor(); }
+    if (tool === 'geometry' && state.cropMode) {
+      cropLayer.classList.remove('hidden');
+      renderPreview();
+      updateCropBox();
+      return;
+    }
+    cropLayer.classList.add('hidden');
+    // Changing tabs does not change the photo, so only re-render when the
+    // geometry actually changed (leaving crop mode). The histogram canvas is
+    // redrawn because it was display:none while another panel was open.
+    if (wasCropping) renderPreview();
+    else if (tool === 'light' && state.histogram) {
+      drawHistogramCanvas(byId('editHistogram'), state.histogram);
+    }
   }
 
   function applyFilter(name) {
     if (!state.open) return;
-    const settings = state.settings;
-    const fresh = defaultSettings();
-    for (const key of COLOR_KEYS) settings[key] = fresh[key];
-    settings.mixer = emptyMixer();
-    settings.mixerMode = fresh.mixerMode;
-    settings.gradeShadows = fresh.gradeShadows;
-    settings.gradeMidtones = fresh.gradeMidtones;
-    settings.gradeHighlights = fresh.gradeHighlights;
-    settings.gradeGlobal = fresh.gradeGlobal;
-    settings.gradeBlending = fresh.gradeBlending;
-    settings.gradeBalance = fresh.gradeBalance;
-    settings.curves = defaultCurves();
-    Object.assign(settings, FILTER_PRESETS[name] || {});
-    settings.filter = name;
+    state.settings = presetSettings(name);
     syncAll();
     schedulePreview();
+    pushHistory();
+    if (name === 'auto') showToast('Auto enhance applied');
+  }
+
+  function applyAutoTone() {
+    if (!state.open) return;
+    const values = autoValues();
+    for (const key of ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks']) {
+      if (values[key] !== undefined) state.settings[key] = values[key];
+    }
+    state.settings.filter = 'original';
+    syncAll();
+    schedulePreview();
+    pushHistory();
+    showToast('Auto tone applied');
+  }
+
+  function applyAutoWhite() {
+    if (!state.open) return;
+    const values = autoValues();
+    state.settings.temperature = values.temperature ?? state.settings.temperature;
+    state.settings.tint = values.tint ?? state.settings.tint;
+    state.settings.filter = 'original';
+    syncAll();
+    schedulePreview();
+    pushHistory();
+    showToast('Auto white balance applied');
   }
 
   function resetEdit() {
     if (!state.open) return;
     state.settings = defaultSettings();
-    state.cropDraft = { x: 0, y: 0, w: 1, h: 1 };
+    state.cropDraft = fullCrop();
     state.cropAspect = 'free';
     state.cropMode = false;
     cropLayer.classList.add('hidden');
     for (const button of document.querySelectorAll('.edit-aspect')) button.classList.toggle('active', button.dataset.aspect === 'free');
     syncAll();
     schedulePreview();
+    pushHistory();
     showToast('Edits reset');
   }
+
+  /* ------------------------------------------------------------------ */
+  /* Open / close / save                                                 */
+  /* ------------------------------------------------------------------ */
 
   async function open() {
     if (state.open) return;
@@ -1466,9 +1278,17 @@ export function createPhotoEditor({
     state.tool = 'light';
     state.cropMode = false;
     state.curveDrag = null;
+    state.compareOn = false;
+    state.comparePercent = 50;
+    state.base = { key: '', image: null, canvas: null };
+    state.histogram = null;
+    state.autoSuggested = null;
+    state.history = [];
+    state.historyIndex = -1;
+    syncHistoryButtons();
     editSave.disabled = true;
     const token = ++state.token;
-    state.cropDraft = { x: 0, y: 0, w: 1, h: 1 };
+    state.cropDraft = fullCrop();
     state.cropAspect = 'free';
     resetViewZoom();
     showCompare(false);
@@ -1540,12 +1360,16 @@ export function createPhotoEditor({
     state.sourceMax = Math.max(editImage.naturalWidth || editImage.width, editImage.naturalHeight || editImage.height);
     state.sourceDirect = isDirectSource(path);
     state.settings = defaultSettings();
+    state.draft = false;
     editPreparing.classList.add('hidden');
     editView.classList.remove('hidden');
     editSave.disabled = false;
     setTool('light');
     syncAll();
+    renderPreview();
+    pushHistory();
     editHint.textContent = `Up to ${EXPORT_MAX} px on the long edge`;
+    setTimeout(() => { if (state.open) buildPresetThumbnails(); }, 90);
   }
 
   function close() {
@@ -1560,15 +1384,23 @@ export function createPhotoEditor({
     state.cropMode = false;
     state.cropDrag = null;
     state.curveDrag = null;
+    state.compareDrag = null;
     cancelAnimationFrame(state.previewFrame);
     clearTimeout(state.idleTimer);
+    clearTimeout(state.thumbTimer);
     state.idleTimer = 0;
     state.draft = false;
     state.compareOn = false;
     state.panDrag = null;
+    state.history = [];
+    state.historyIndex = -1;
+    state.histogram = null;
+    state.base = { key: '', image: null, canvas: null };
     byId('editCompare')?.classList.remove('active');
     byId('editCompare')?.setAttribute('aria-pressed', 'false');
     byId('editCompareCanvas')?.classList.remove('visible');
+    byId('editCompareDivider')?.classList.add('hidden');
+    setSaveMenu(false);
     editView.classList.remove('comparing');
     resetViewZoom();
     editButton.classList.remove('active');
@@ -1579,6 +1411,7 @@ export function createPhotoEditor({
     cropLayer.classList.add('hidden');
     editSave.disabled = false;
     editHint.textContent = `Up to ${EXPORT_MAX} px on the long edge`;
+    syncHistoryButtons();
   }
 
   function canvasToBlob(canvas, type, quality) {
@@ -1591,13 +1424,53 @@ export function createPhotoEditor({
     });
   }
 
-  async function save() {
+  /* ------------------------------------------------------------------ */
+  /* Save As menu                                                        */
+  /* ------------------------------------------------------------------ */
+
+  const saveMenu = () => byId('editSaveMenu');
+  const saveReplaceItem = () => byId('editSaveReplace');
+
+  function canReplaceOriginal() {
+    return Boolean(state.sourceDirect && overwriteFormatFor(getCurrentPath()));
+  }
+
+  function setSaveMenu(open) {
+    const menu = saveMenu();
+    if (!menu) return;
+    menu.classList.toggle('hidden', !open);
+    editSave.setAttribute('aria-expanded', String(Boolean(open)));
+    if (!open) return;
+    // Overwriting only makes sense when we can re-encode the original's own
+    // container; everything else (HEIC, RAW, GIF…) has to stay a copy.
+    const replace = saveReplaceItem();
+    if (!replace) return;
+    const allowed = canReplaceOriginal();
+    replace.disabled = !allowed;
+    const note = replace.querySelector('small');
+    if (note) {
+      const format = overwriteFormatFor(getCurrentPath());
+      note.textContent = allowed
+        ? `Replace the original (${format.toUpperCase()})`
+        : 'Not available for this file type';
+    }
+  }
+
+  async function save(mode = 'copy') {
     if (!state.open || !state.image || state.saving) return;
+    setSaveMenu(false);
+    const replace = mode === 'replace';
     const source = getCurrentPath();
-    const format = editFormat.value === 'png' ? 'png' : 'jpeg';
+    const format = replace
+      ? overwriteFormatFor(source)
+      : editFormat.value === 'png' ? 'png' : editFormat.value === 'webp' ? 'webp' : 'jpeg';
+    if (replace && !format) {
+      showToast('This photo can’t be overwritten – save a copy instead');
+      return;
+    }
     state.saving = true;
     editSave.disabled = true;
-    editHint.textContent = 'Rendering your edit…';
+    editHint.textContent = replace ? 'Replacing the original…' : 'Rendering your edit…';
     try {
       // Rendition-backed previews (HEIC/RAW/TIFF) may only be 2048px. Fetch a
       // larger source at save time so the exported copy keeps full quality.
@@ -1617,18 +1490,25 @@ export function createPhotoEditor({
 
       const output = document.createElement('canvas');
       try {
-        drawEditedImage(output, exportImage, state.settings, { maxDim: EXPORT_MAX, showFull: false });
+        drawBase(output, exportImage, state.settings, { maxDim: EXPORT_MAX, showFull: false });
+        renderAdjusted(output, state.settings, {
+          draft: false,
+          pixelScale: Math.max(1, Math.max(output.width, output.height) / PREVIEW_MAX),
+          cache: renderCache,
+          baseCanvas: output
+        });
       } finally {
         if (exportUrl) URL.revokeObjectURL(exportUrl);
       }
-      const blob = await canvasToBlob(output, format === 'png' ? 'image/png' : 'image/jpeg', 0.92);
+      const mime = format === 'png' ? 'image/png' : format === 'webp' ? 'image/webp' : 'image/jpeg';
+      const blob = await canvasToBlob(output, mime, format === 'png' ? undefined : format === 'webp' ? 0.95 : 0.93);
       if (!blob || !blob.size) throw new Error('The edited image could not be encoded.');
       const bytes = new Uint8Array(await blob.arrayBuffer());
-      const savedPath = await playerApi.savePhotoEdit(source, bytes, format);
-      if (!savedPath) throw new Error('The edited copy could not be saved.');
+      const savedPath = await playerApi.savePhotoEdit(source, bytes, format, replace ? 'overwrite' : 'copy');
+      if (!savedPath) throw new Error(replace ? 'The original photo could not be updated.' : 'The edited copy could not be saved.');
       close();
-      await onSaved(savedPath);
-      showToast(`Saved ${baseName(savedPath)}`);
+      await onSaved(savedPath, replace);
+      showToast(replace ? `Updated ${baseName(savedPath)}` : `Saved ${baseName(savedPath)}`);
     } catch (error) {
       showToast(error.message || 'Could not save the edited photo');
       editHint.textContent = 'Nothing was changed on the original file';
@@ -1637,6 +1517,10 @@ export function createPhotoEditor({
       state.saving = false;
     }
   }
+
+  /* ------------------------------------------------------------------ */
+  /* Events                                                              */
+  /* ------------------------------------------------------------------ */
 
   function wireEvents() {
     editTabs.addEventListener('click', event => {
@@ -1651,7 +1535,17 @@ export function createPhotoEditor({
         state.settings.filter = 'original';
         const output = input.parentElement.querySelector('output');
         if (output) output.textContent = formatAdjust(input, Number(input.value));
+        refreshSlider(input);
+        syncFilterButtons();
         schedulePreview({ draft: true });
+      });
+      input.addEventListener('change', () => {
+        if (state.open) pushHistory();
+      });
+      // Double-clicking a slider row snaps just that control back to neutral.
+      input.closest('.edit-slider')?.addEventListener('dblclick', event => {
+        event.preventDefault();
+        if (state.open) resetSlider(input);
       });
     }
 
@@ -1668,8 +1562,9 @@ export function createPhotoEditor({
         if (!state.open) return;
         state.settings.mixerMode = button.dataset.mixerMode;
         state.settings.filter = 'original';
-        syncMixer();
+        syncAll();
         schedulePreview();
+        pushHistory();
       });
     }
 
@@ -1681,7 +1576,16 @@ export function createPhotoEditor({
         state.settings.filter = 'original';
         const output = input.parentElement.querySelector('output');
         if (output) output.textContent = String(input.value);
+        refreshSlider(input);
+        syncFilterButtons();
         schedulePreview({ draft: true });
+      });
+      input.addEventListener('change', () => {
+        if (state.open) pushHistory();
+      });
+      input.closest('.edit-slider')?.addEventListener('dblclick', event => {
+        event.preventDefault();
+        if (state.open) resetSlider(input);
       });
     }
 
@@ -1690,7 +1594,11 @@ export function createPhotoEditor({
         if (!state.open) return;
         state.settings[input.dataset.grade] = input.value;
         state.settings.filter = 'original';
+        syncFilterButtons();
         schedulePreview({ draft: true });
+      });
+      input.addEventListener('change', () => {
+        if (state.open) pushHistory();
       });
     }
 
@@ -1700,7 +1608,21 @@ export function createPhotoEditor({
         state.settings.maskType = button.dataset.maskType;
         state.settings.filter = 'original';
         syncMaskTypes();
+        syncFilterButtons();
         schedulePreview();
+        pushHistory();
+      });
+    }
+
+    for (const button of document.querySelectorAll('[data-mask-invert]')) {
+      button.addEventListener('click', () => {
+        if (!state.open) return;
+        state.settings.maskInvert = button.dataset.maskInvert === 'true';
+        state.settings.filter = 'original';
+        syncMaskTypes();
+        syncFilterButtons();
+        schedulePreview();
+        pushHistory();
       });
     }
 
@@ -1723,6 +1645,12 @@ export function createPhotoEditor({
     for (const button of document.querySelectorAll('[data-filter]')) {
       button.addEventListener('click', () => applyFilter(button.dataset.filter));
     }
+
+    byId('editAuto')?.addEventListener('click', () => applyFilter('auto'));
+    byId('editAutoTone')?.addEventListener('click', applyAutoTone);
+    byId('editAutoWhite')?.addEventListener('click', applyAutoWhite);
+    byId('editUndo')?.addEventListener('click', undo);
+    byId('editRedo')?.addEventListener('click', redo);
 
     for (const button of document.querySelectorAll('.edit-aspect')) {
       button.addEventListener('click', () => {
@@ -1750,23 +1678,54 @@ export function createPhotoEditor({
     }
 
     byId('editReset')?.addEventListener('click', resetEdit);
-    byId('editSave')?.addEventListener('click', save);
+    editSave.addEventListener('click', () => {
+      if (!state.open || state.saving) return;
+      setSaveMenu(saveMenu()?.classList.contains('hidden') ?? false);
+    });
+    for (const item of document.querySelectorAll('[data-save-mode]')) {
+      item.addEventListener('click', () => {
+        if (!state.open || state.saving) return;
+        void save(item.dataset.saveMode === 'replace' ? 'replace' : 'copy');
+      });
+    }
+    // Clicking anywhere outside the menu closes it without stealing the click.
+    document.addEventListener('pointerdown', event => {
+      if (!state.open) return;
+      if (event.target.closest?.('.edit-save-wrap')) return;
+      setSaveMenu(false);
+    });
+    // Escape closes the menu first, before the viewer's own handler closes the
+    // whole editor (capture phase makes sure we run first).
+    document.addEventListener('keydown', event => {
+      if (!state.open || event.key !== 'Escape') return;
+      if (saveMenu()?.classList.contains('hidden') !== false) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setSaveMenu(false);
+    }, true);
     byId('editClose')?.addEventListener('click', close);
 
     cropBox.addEventListener('pointerdown', onCropPointerDown);
     window.addEventListener('pointermove', onCropPointerMove);
     window.addEventListener('pointermove', onCurvePointerMove);
     window.addEventListener('pointermove', onViewPointerMove);
+    window.addEventListener('pointermove', onComparePointerMove);
     window.addEventListener('pointerup', onCropPointerUp);
     window.addEventListener('pointerup', onCurvePointerUp);
     window.addEventListener('pointerup', onViewPointerUp);
+    window.addEventListener('pointerup', onComparePointerUp);
     window.addEventListener('pointercancel', onCropPointerUp);
     window.addEventListener('pointercancel', onCurvePointerUp);
     window.addEventListener('pointercancel', onViewPointerUp);
+    window.addEventListener('pointercancel', onComparePointerUp);
 
     editView.addEventListener('pointerdown', onViewPointerDown);
     editView.addEventListener('dblclick', onViewDoubleClick);
     editView.addEventListener('wheel', onViewWheel, { passive: false });
+
+    const divider = byId('editCompareDivider');
+    divider?.addEventListener('pointerdown', onComparePointerDown);
+    divider?.addEventListener('dblclick', resetCompare);
 
     for (const button of document.querySelectorAll('[data-edit-zoom]')) {
       button.addEventListener('click', () => {
@@ -1791,9 +1750,21 @@ export function createPhotoEditor({
       if (!state.open) return;
       const target = event.target;
       if (target instanceof HTMLElement && (target.matches('input, select, textarea') || target.isContentEditable)) return;
+      const modifier = event.ctrlKey || event.metaKey;
+      if (modifier && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redo(); else undo();
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        redo();
+        return;
+      }
       if (event.key === '+' || event.key === '=') { event.preventDefault(); setViewZoom(state.viewZoom * ZOOM_STEP); }
       else if (event.key === '-') { event.preventDefault(); setViewZoom(state.viewZoom / ZOOM_STEP); }
       else if (event.key === '0') { event.preventDefault(); resetViewZoom(); }
+      else if (event.key === '\\') { event.preventDefault(); showCompare(!state.compareOn); }
     });
 
     window.addEventListener('resize', () => {
@@ -1801,6 +1772,7 @@ export function createPhotoEditor({
       fitCanvasToView();
       if (state.cropMode) updateCropBox();
       if (state.tool === 'curve') drawCurveEditor();
+      if (state.compareOn) applyCompareClip();
     });
   }
 
@@ -1810,6 +1782,7 @@ export function createPhotoEditor({
     open,
     close,
     toggle: () => { if (state.open) close(); else void open(); },
-    isOpen: () => state.open
+    isOpen: () => state.open,
+    getLastRenderMs: () => state.lastRenderMs
   };
 }

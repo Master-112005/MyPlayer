@@ -1304,9 +1304,9 @@ ipcMain.handle('set-photo-fullscreen', (event, fullscreen) => {
   if (!window.isDestroyed()) window.webContents.send('photo-fullscreen-changed', photoWindowFullscreen);
   return photoWindowFullscreen;
 });
-ipcMain.handle('save-photo-edit', async (event, filePath, data, format) => {
+ipcMain.handle('save-photo-edit', async (event, filePath, data, format, mode) => {
   if (!photoWindow || event.sender !== photoWindow.webContents || !validPhotoPath(filePath)) return null;
-  if (format !== 'jpeg' && format !== 'png') return null;
+  if (format !== 'jpeg' && format !== 'png' && format !== 'webp') return null;
   let buffer = null;
   if (Buffer.isBuffer(data)) buffer = data;
   else if (data instanceof ArrayBuffer) buffer = Buffer.from(data);
@@ -1314,10 +1314,31 @@ ipcMain.handle('save-photo-edit', async (event, filePath, data, format) => {
   if (!buffer || buffer.length < 128 || buffer.length > 120 * 1024 * 1024) return null;
   const jpegValid = format === 'jpeg' && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
   const pngValid = format === 'png' && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-  if (!jpegValid && !pngValid) return null;
+  const webpValid = format === 'webp' && buffer.length > 16
+    && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP';
+  if (!jpegValid && !pngValid && !webpValid) return null;
   const directory = path.dirname(filePath);
   const base = path.basename(filePath, path.extname(filePath));
-  const extension = format === 'png' ? 'png' : 'jpg';
+  const extension = format === 'png' ? 'png' : format === 'webp' ? 'webp' : 'jpg';
+  if (mode === 'overwrite') {
+    // Only rewrite the original when the container we encoded matches the file
+    // that is already on disk, so a .jpg never ends up holding PNG bytes.
+    const originalExtension = path.extname(filePath).toLowerCase();
+    const originalFormat = originalExtension === '.png' ? 'png'
+      : originalExtension === '.webp' ? 'webp'
+      : ['.jpg', '.jpeg', '.jpe', '.jfif'].includes(originalExtension) ? 'jpeg' : '';
+    if (!originalFormat || originalFormat !== format) return null;
+    const temp = path.join(directory, `.${base}.${process.pid}.${Date.now()}.tmp`);
+    try {
+      await fs.writeFile(temp, buffer);
+      await fs.rename(temp, filePath);
+      return filePath;
+    } catch (error) {
+      console.warn('Could not replace photo:', error.message);
+      try { await fs.unlink(temp); } catch {}
+      return null;
+    }
+  }
   try {
     for (let attempt = 1; attempt < 1000; attempt++) {
       const candidate = path.join(directory, `${base}-edited${attempt === 1 ? '' : `-${attempt}`}.${extension}`);

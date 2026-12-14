@@ -34,7 +34,7 @@ contextBridge.exposeInMainWorld('player', {
   openPhotoWindow: payload => ipcRenderer.invoke('open-photo-window', payload),
   getPhotoPayload: () => ipcRenderer.invoke('photo-window-payload'),
   getPhotoData: (filePath, maxSize) => ipcRenderer.invoke('photo-data', filePath, maxSize),
-  savePhotoEdit: (filePath, data, format) => ipcRenderer.invoke('save-photo-edit', filePath, data, format),
+  savePhotoEdit: (filePath, data, format, mode) => ipcRenderer.invoke('save-photo-edit', filePath, data, format, mode),
   setPhotoFullscreen: fullscreen => ipcRenderer.invoke('set-photo-fullscreen', fullscreen),
   onPhotoFullscreenChanged: callback => {
     const listener = (_event, fullscreen) => callback(fullscreen);

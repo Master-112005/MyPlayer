@@ -66,6 +66,9 @@ let prefetchTimer = 0;
 let loadingTimer = 0;
 const preloadedImages = new Map();
 const rotations = new Map();
+// Editing over the original keeps the same path, so the viewer needs a fresh
+// URL (and a fresh image cache entry) to show the rewritten pixels.
+const fileVersions = new Map();
 const isEditing = () => Boolean(editor && editor.isOpen());
 
 /* ------------------------------------------------------------------ */
@@ -128,7 +131,11 @@ function formatLabel(path) {
 }
 
 function displayUrl(path) {
-  if (DIRECT_EXTENSIONS.has(extensionOf(path))) return Promise.resolve(playerApi.photoFileUrl(path));
+  if (DIRECT_EXTENSIONS.has(extensionOf(path))) {
+    const url = playerApi.photoFileUrl(path);
+    const version = fileVersions.get(path);
+    return Promise.resolve(version ? `${url}?v=${version}` : url);
+  }
   return playerApi.getPhotoRendition(path, DISPLAY_MAX).then(result => result?.url || '');
 }
 
@@ -833,8 +840,14 @@ function wireEvents() {
 /* Boot                                                               */
 /* ------------------------------------------------------------------ */
 
-async function handleSaved(savedPath) {
+async function handleSaved(savedPath, replaced = false) {
   if (!savedPath) return;
+  if (replaced) {
+    fileVersions.set(savedPath, Date.now());
+    const index = state.paths.indexOf(savedPath);
+    await showPhoto(index >= 0 ? index : state.index);
+    return;
+  }
   state.paths.splice(state.index + 1, 0, savedPath);
   await showPhoto(state.index + 1);
 }
