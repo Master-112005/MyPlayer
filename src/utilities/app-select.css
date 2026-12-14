@@ -1,0 +1,143 @@
+.app-select {
+  --app-select-height: 30px;
+  --app-select-radius: 999px;
+  --app-select-font: 9.5px;
+  --app-select-weight: 550;
+  --app-select-padding: 0 10px;
+  --app-select-bg: rgba(255, 255, 255, .06);
+  --app-select-border: rgba(255, 255, 255, .14);
+  --app-select-gap: 7px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.app-select-native {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.app-select-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--app-select-gap);
+  height: var(--app-select-height);
+  padding: var(--app-select-padding);
+  border: 1px solid var(--app-select-border);
+  border-radius: var(--app-select-radius);
+  background: var(--app-select-bg);
+  color: rgba(255, 255, 255, .84);
+  font: inherit;
+  font-size: var(--app-select-font);
+  font-weight: var(--app-select-weight);
+  letter-spacing: .1px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .16s, border-color .16s, color .16s;
+}
+
+.app-select-button:hover,
+.app-select-button[aria-expanded="true"] {
+  border-color: rgba(255, 255, 255, .28);
+  background: rgba(255, 255, 255, .12);
+  color: #fff;
+}
+
+.app-select-button:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, .55);
+  outline-offset: 2px;
+}
+
+.app-select-button svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: .6;
+  transition: transform .18s ease, opacity .16s;
+}
+
+.app-select-button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+  opacity: .95;
+}
+
+.app-select-menu {
+  position: absolute;
+  z-index: 45;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  gap: 2px;
+  min-width: max(100%, 132px);
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 13px;
+  background: linear-gradient(145deg, rgba(47, 47, 47, .98), rgba(20, 20, 20, .99));
+  box-shadow: 0 16px 38px rgba(0, 0, 0, .52), inset 0 1px 0 rgba(255, 255, 255, .1);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  animation: app-select-in .14s cubic-bezier(.2, .8, .2, 1);
+}
+
+.app-select-up .app-select-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.app-select-menu[hidden] {
+  display: none;
+}
+
+@keyframes app-select-in {
+  from { opacity: 0; transform: translateY(-3px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+
+.app-select-up .app-select-menu {
+  animation-name: app-select-up-in;
+}
+
+@keyframes app-select-up-in {
+  from { opacity: 0; transform: translateY(3px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+
+.app-select-option {
+  width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: rgba(255, 255, 255, .78);
+  font: inherit;
+  font-size: var(--app-select-font);
+  letter-spacing: .1px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .14s, border-color .14s, color .14s;
+}
+
+.app-select-option:hover,
+.app-select-option:focus-visible,
+.app-select-option[aria-selected="true"] {
+  border-color: rgba(255, 255, 255, .2);
+  background: linear-gradient(145deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, .08));
+  color: #fff;
+  outline: none;
+}

@@ -7,6 +7,7 @@
   <title>MyPhotos</title>
   <script src="../utilities/mode.js"></script>
   <link rel="stylesheet" href="../utilities/styles.css">
+  <link rel="stylesheet" href="../utilities/app-select.css">
 </head>
 <body>
   <main class="window-shell photos-shell" id="photosShell">
@@ -79,7 +80,7 @@
         <div class="photos-settings-row">
           <span class="settings-icon"><svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 4.5a7.5 7.5 0 1 1-7.42 6.4c.07-.46-.26-.9-.72-.9-.37 0-.7.26-.76.62A9 9 0 1 0 6 5.3V4.25a.75.75 0 0 0-1.5 0v3c0 .41.34.75.75.75h3a.75.75 0 0 0 0-1.5H6.9a7.47 7.47 0 0 1 5.1-2Zm.5 3.25a.75.75 0 0 0-1.5 0v4.5c0 .41.34.75.75.75h3a.75.75 0 0 0 0-1.5H12.5V7.75Z"/></svg></span>
           <span><strong>Slideshow speed</strong><small>How long each photo stays on screen</small></span>
-          <label class="photos-interval"><select id="photoSlideInterval" aria-label="Slideshow interval"><option value="3000">3 sec</option><option value="5000">5 sec</option><option value="8000">8 sec</option><option value="12000">12 sec</option></select></label>
+          <div class="photos-interval"><select class="app-select" id="photoSlideInterval" aria-label="Slideshow interval"><option value="3000">3 sec</option><option value="5000">5 sec</option><option value="8000">8 sec</option><option value="12000">12 sec</option></select></div>
         </div>
         <div class="photos-settings-row">
           <span class="settings-icon"><svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M21 6.25C21 4.45 19.54 3 17.75 3H6.25A3.25 3.25 0 0 0 3 6.25v11.5C3 19.55 4.45 21 6.25 21h4.91l.36-1.42.02-.08H6.25c-.2 0-.4-.04-.58-.1l5.8-5.69.09-.07c.29-.2.7-.19.96.07l2.08 2.04 1.06-1.06-2.09-2.05-.13-.11a2.25 2.25 0 0 0-3.01.11l-5.83 5.7c-.06-.18-.1-.38-.1-.6V6.26c0-.97.78-1.75 1.75-1.75h11.5c.97 0 1.75.78 1.75 1.75v4.98c.48-.19 1-.26 1.5-.22V6.25Zm-3.5 2.5a2.25 2.25 0 1 0-4.5 0 2.25 2.25 0 0 0 4.5 0Zm-3 0a.75.75 0 1 1 1.5 0 .75.75 0 0 1-1.5 0Zm4.6 3.92-5.9 5.9c-.35.34-.6.78-.71 1.25l-.46 1.83c-.2.8.52 1.52 1.32 1.32l1.83-.46c.47-.12.9-.36 1.25-.7l5.9-5.9a2.29 2.29 0 0 0-3.23-3.24Z"/></svg></span>
@@ -110,7 +111,7 @@
       <div class="photos-toolbar">
         <div class="photos-chips" id="photoFolderChips" role="tablist" aria-label="Filter by folder"></div>
         <div class="photos-toolbar-right">
-          <label class="photos-sort"><span>Sort by</span><select id="photoSort" aria-label="Sort photos"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="name">Name</option></select></label>
+          <div class="photos-sort"><span>Sort by</span><select class="app-select" id="photoSort" aria-label="Sort photos"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="name">Name</option></select></div>
         </div>
       </div>
 

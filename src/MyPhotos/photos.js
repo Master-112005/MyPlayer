@@ -1,3 +1,5 @@
+import { initAppSelects } from '../utilities/app-select.js';
+
 const $ = id => document.getElementById(id);
 const playerApi = window.player;
 
@@ -1405,6 +1407,7 @@ document.addEventListener('keydown', event => {
 
 async function boot() {
   loadSettings();
+  initAppSelects();
 
   const params = new URLSearchParams(location.search);
   const startupPath = params.get('filePath');

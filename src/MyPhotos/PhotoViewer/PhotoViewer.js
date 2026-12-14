@@ -1,4 +1,5 @@
 import { createPhotoEditor } from './photoedit.js';
+import { initAppSelects } from '../../utilities/app-select.js';
 
 const $ = id => document.getElementById(id);
 const playerApi = window.player;
@@ -879,6 +880,7 @@ editor = createPhotoEditor({
 
 async function boot() {
   wireEvents();
+  initAppSelects();
   syncNavAvailability();
   image.decoding = 'async';
   playerApi.onPhotoOpen(openPayload);

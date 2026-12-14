@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: file: blob:; media-src 'self' file: blob:;">
   <title>MyPhotos</title>
+  <link rel="stylesheet" href="../../utilities/app-select.css">
   <link rel="stylesheet" href="PhotoViewer.css">
 </head>
 <body>
@@ -666,13 +667,13 @@
       </div>
 
       <footer class="edit-foot">
-        <label class="edit-format">Save as
-          <select id="editFormat">
+        <div class="edit-format"><span>Save as</span>
+          <select class="app-select" id="editFormat" data-app-select-align="up">
             <option value="jpeg">JPEG</option>
             <option value="png">PNG</option>
             <option value="webp">WebP</option>
           </select>
-        </label>
+        </div>
         <span id="editHint">Up to 4096 px on the long edge</span>
       </footer>
     </aside>

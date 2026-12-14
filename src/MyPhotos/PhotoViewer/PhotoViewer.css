@@ -515,8 +515,9 @@ body { user-select: none; }
 
 .edit-foot { flex: none; display: flex; align-items: center; gap: 12px; padding: 9px 15px; border-top: 1px solid rgba(255, 255, 255, .07); background: rgba(0, 0, 0, .16); color: rgba(255, 255, 255, .38); font-size: 8.5px; }
 .edit-format { display: flex; align-items: center; gap: 7px; }
-.edit-format select { appearance: none; padding: 5px 22px 5px 9px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 8px; background-color: rgba(255, 255, 255, .06); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%23ffffff' stroke-opacity='.6' stroke-width='1.6' stroke-linecap='round' d='M3 5l3 3 3-3'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 6px center; background-size: 9px; color: #fff; font: inherit; font-size: 9px; outline: none; cursor: pointer; }
-.edit-format select option { background: #222; color: #fff; }
+.edit-format>span { color: rgba(255, 255, 255, .38); }
+.edit-format .app-select { --app-select-height: 25px; --app-select-radius: 8px; --app-select-font: 9px; --app-select-padding: 0 8px; --app-select-gap: 6px; --app-select-border: rgba(255, 255, 255, .14); --app-select-bg: rgba(255, 255, 255, .06); }
+.edit-format .app-select-button { color: rgba(255, 255, 255, .88); }
 #editHint { margin-left: auto; text-align: right; }
 
 /* ---------- Edit canvas + crop ---------- */
