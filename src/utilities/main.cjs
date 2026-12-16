@@ -332,6 +332,10 @@ let videoWindow;
 let videoWindowRestoreBounds;
 let videoWindowRestoreMaxSize;
 let videoWindowFullscreen = false;
+let activeVideoItem = null;
+let videoRendererRecoveryPending = false;
+let videoRendererRecoveryAttempts = 0;
+let videoStableTimer;
 let photoWindow;
 let photoWindowReady = false;
 let pendingPhotoPayload = null;
@@ -562,6 +566,8 @@ function positionMainWindow(mode, width, height) {
 
 function createVideoWindow(filePath, title) {
   const video = { filePath, title };
+  activeVideoItem = video;
+  videoRendererRecoveryAttempts = 0;
   if (videoWindow && !videoWindow.isDestroyed()) {
     if (readyVideoWindows.has(videoWindow)) videoWindow.webContents.send('video-open', video);
     else pendingVideos.set(videoWindow, video);
@@ -595,6 +601,25 @@ function createVideoWindow(filePath, title) {
       reason: details.reason,
       exitCode: details.exitCode
     });
+    if (details.reason === 'clean-exit' || videoRendererRecoveryPending || window.isDestroyed()) return;
+    if (videoRendererRecoveryAttempts >= 2) return;
+    videoRendererRecoveryPending = true;
+    videoRendererRecoveryAttempts++;
+    readyVideoWindows.delete(window);
+    const recoveryVideo = activeVideoItem;
+    setTimeout(() => {
+      if (window.isDestroyed() || videoWindow !== window) {
+        videoRendererRecoveryPending = false;
+        return;
+      }
+      const target = recoveryVideo && validVideoPath(recoveryVideo.filePath) ? recoveryVideo : activeVideoItem;
+      if (!target || !validVideoPath(target.filePath)) {
+        videoRendererRecoveryPending = false;
+        return;
+      }
+      window.loadFile(path.join(sourceRoot, 'MyCinema', 'CinemaPlayer', 'CinemaPlayer.html'), { query: target })
+        .catch(() => { videoRendererRecoveryPending = false; });
+    }, 300);
   });
   window.setAspectRatio(16 / 9);
   attachMpvWindow(window);
@@ -604,8 +629,11 @@ function createVideoWindow(filePath, title) {
   window.on('leave-full-screen', () => {
     if (!window.isDestroyed()) window.webContents.send('video-fullscreen-changed', videoWindowFullscreen);
   });
-  window.webContents.once('did-finish-load', () => {
+  window.webContents.on('did-finish-load', () => {
     if (window.isDestroyed()) return;
+    videoRendererRecoveryPending = false;
+    clearTimeout(videoStableTimer);
+    videoStableTimer = setTimeout(() => { videoRendererRecoveryAttempts = 0; }, 15000);
     readyVideoWindows.add(window);
     const queuedVideo = pendingVideos.get(window);
     if (queuedVideo) {
@@ -620,7 +648,12 @@ function createVideoWindow(filePath, title) {
     window.webContents.send('video-window-shown');
   });
   window.once('closed', () => {
-    if (videoWindow === window) videoWindow = null;
+    if (videoWindow === window) {
+      videoWindow = null;
+      activeVideoItem = null;
+    }
+    clearTimeout(videoStableTimer);
+    videoRendererRecoveryPending = false;
     videoWindowRestoreBounds = null;
     videoWindowRestoreMaxSize = null;
     videoWindowFullscreen = false;

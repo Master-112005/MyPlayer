@@ -26,6 +26,7 @@ const posterTargets = new WeakMap();
 const posterJobs = [];
 let activePosterJobs = 0;
 const posterConcurrency = 2;
+let posterSuspended = false;
 
 function generatePoster(path) {
   return new Promise(resolve => {
@@ -79,6 +80,10 @@ function generatePoster(path) {
 }
 
 function startPosterJobs() {
+  // Poster extraction spins up hidden <video> decoders. Pause new jobs while
+  // MyCinema is in the background (for example while a movie is playing) so
+  // they never compete with the cinema player for decode/GPU time.
+  if (posterSuspended) return;
   while (activePosterJobs < posterConcurrency && posterJobs.length) {
     const { item, image, poster } = posterJobs.shift();
     if (!poster.isConnected) continue;
@@ -385,8 +390,15 @@ document.addEventListener('keydown', event => {
   if (cinemaFullscreen) void toggleCinemaFullscreen(false);
 });
 populateCinemaNotes();
-window.addEventListener('blur', () => cinemaView.classList.add('cinema-idle'));
-window.addEventListener('focus', () => cinemaView.classList.remove('cinema-idle'));
+window.addEventListener('blur', () => {
+  cinemaView.classList.add('cinema-idle');
+  posterSuspended = true;
+});
+window.addEventListener('focus', () => {
+  cinemaView.classList.remove('cinema-idle');
+  posterSuspended = false;
+  startPosterJobs();
+});
 
 const mode = new URLSearchParams(location.search).get('app') === 'cinema' ? 'cinema' : 'music';
 document.title = mode === 'cinema' ? 'MyCinema' : 'MyMusic';

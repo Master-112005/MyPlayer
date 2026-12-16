@@ -11,13 +11,20 @@ let hideTimer;
 let leaveTimer;
 let keyboardStatusTimer;
 let progressTimer;
-let progressPending = false;
-let lastProgressUiUpdate = 0;
 let volumeFrame = 0;
 let closing = false;
 let moving = false;
 let scrubbing = false;
+let scrubValue = 0;
 let playbackDuration = 0;
+let playbackState = { currentTime: 0, duration: 0, paused: true };
+let playbackStateReady = false;
+let openGeneration = 0;
+let lastUiCurrent = '';
+let lastUiRemaining = '';
+let lastUiSlider = '';
+let lastUiDisabled = null;
+let lastSavedResumePosition = -1;
 let lastAspect = 0;
 let fullscreen = false;
 let fullscreenChanging = false;
@@ -164,83 +171,128 @@ function applyVolume() {
     video.setVolume(volumeLevel).catch(error => reportError(`Volume change failed: ${error.message || error}`));
   });
 }
-async function updateProgress(info = null) {
-  if (closing || !video.playerId) return;
-  if (scrubbing && playbackDuration) {
-    const current = Number($('timeline').value) / 1000 * playbackDuration;
-    $('currentTime').textContent = timeText(current);
-    $('remainingTime').textContent = `-${timeText(Math.max(0, playbackDuration - current))}`;
-    return;
+function setTimeLabels(current, duration) {
+  const currentText = timeText(current);
+  const remainingText = `-${timeText(Math.max(0, duration - current))}`;
+  if (currentText !== lastUiCurrent) {
+    lastUiCurrent = currentText;
+    $('currentTime').textContent = currentText;
   }
-  if (!info && progressPending) return;
-  if (!info) progressPending = true;
-  try {
-  const playback = info || await video.getPlaybackInfo();
-  const duration = Number(playback.duration) || 0;
-  const current = Number(playback.currentTime) || 0;
-  playbackDuration = duration;
-  setPlaying(!playback.paused);
-  $('currentTime').textContent = timeText(scrubbing ? Number($('timeline').value) / 1000 * duration : current);
-  $('remainingTime').textContent = `-${timeText(Math.max(0, duration - (scrubbing ? Number($('timeline').value) / 1000 * duration : current)))}`;
-  if (!scrubbing) $('timeline').value = duration ? String(Math.round(current / duration * 1000)) : '0';
-  $('timeline').disabled = !duration;
-  if (currentFilePath && !pendingResume && current >= 10 && Date.now() - lastResumeSave >= 3500) {
-    lastResumeSave = Date.now();
-    void window.player.saveVideoResume(currentFilePath, current, duration).catch(() => {});
-  }
-  } catch (error) {
-    if (!closing) reportError(`Could not read playback progress: ${error.message || error}`);
-  } finally {
-    if (!info) progressPending = false;
+  if (remainingText !== lastUiRemaining) {
+    lastUiRemaining = remainingText;
+    $('remainingTime').textContent = remainingText;
   }
 }
+// Progress is driven by mpv's throttled state events. This keeps the UI in
+// sync without polling the native player over IPC, which could otherwise
+// block the main process on very long files or seeks.
+function updateProgress(info = null) {
+  if (closing) return;
+  if (info) {
+    playbackState = {
+      currentTime: Number(info.currentTime ?? info.time) || 0,
+      duration: Number(info.duration) || 0,
+      paused: Boolean(info.paused)
+    };
+    playbackStateReady = true;
+  }
+  if (!playbackStateReady) return;
+  const { duration, paused } = playbackState;
+  const current = playbackState.currentTime;
+  playbackDuration = duration;
+  setPlaying(!paused);
+  if (scrubbing) {
+    const scrubTime = duration ? scrubValue / 1000 * duration : 0;
+    setTimeLabels(scrubTime, duration);
+    return;
+  }
+  setTimeLabels(current, duration);
+  const slider = duration ? String(Math.round(current / duration * 1000)) : '0';
+  if (slider !== lastUiSlider) {
+    lastUiSlider = slider;
+    $('timeline').value = slider;
+  }
+  const disabled = !duration;
+  if (disabled !== lastUiDisabled) {
+    lastUiDisabled = disabled;
+    $('timeline').disabled = disabled;
+  }
+  if (currentFilePath && !pendingResume && current >= 10 && duration > 0) {
+    const now = Date.now();
+    if (now - lastResumeSave >= 3500 && Math.abs(current - lastSavedResumePosition) >= 0.25) {
+      lastResumeSave = now;
+      lastSavedResumePosition = current;
+      void window.player.saveVideoResume(currentFilePath, current, duration).catch(() => {});
+    }
+  }
+}
+function resetProgressUi() {
+  playbackState = { currentTime: 0, duration: 0, paused: true };
+  playbackStateReady = true;
+  playbackDuration = 0;
+  lastUiCurrent = '';
+  lastUiRemaining = '';
+  lastUiSlider = '';
+  lastUiDisabled = null;
+  updateProgress();
+}
 async function openVideo(filePath, title) {
+  const generation = ++openGeneration;
   await volumeSettingsReady;
+  if (closing || generation !== openGeneration) return;
   if (currentFilePath) await saveCurrentPosition();
+  if (closing || generation !== openGeneration) return;
   clearTimeout(resumeTimer);
   pendingResume = null;
+  scrubbing = false;
   $('resumePrompt').classList.add('hidden');
   $('player').classList.add('video-opening');
   currentFilePath = filePath;
   lastResumeSave = 0;
+  lastSavedResumePosition = -1;
   $('error').classList.add('hidden');
   const displayTitle = title || filePath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') || 'MyCinema';
   document.title = displayTitle;
   $('videoTitle').textContent = displayTitle;
   $('videoTitle').title = displayTitle;
-  $('timeline').value = '0';
-  $('currentTime').textContent = '0:00';
-  $('remainingTime').textContent = '-0:00';
-  playbackDuration = 0;
+  resetProgressUi();
   lastAspect = 0;
   video.resetVideoDimensions();
   if (progressTimer) clearInterval(progressTimer);
+  progressTimer = setInterval(() => updateProgress(), 500);
   try {
     await applySubtitleSettings();
+    if (closing || generation !== openGeneration) return;
     await video.open(filePath);
+    if (closing || generation !== openGeneration) return;
     showControls();
     const [saved, playback] = await Promise.all([
       window.player.getVideoResume(filePath),
       video.getPlaybackInfo()
     ]);
+    if (closing || generation !== openGeneration) return;
     const { duration } = playback;
-    playbackDuration = Number(duration) || 0;
-    progressTimer = setInterval(updateProgress, 500);
-    void updateProgress();
+    updateProgress({
+      currentTime: Number(playback.currentTime) || 0,
+      duration: Number(duration) || 0,
+      paused: Boolean(playback.paused)
+    });
     if (saved?.position >= 10 && saved.position < (duration || saved.duration) - 10) {
       pendingResume = { filePath, position: saved.position };
       const prompt = $('resumePrompt');
       prompt.textContent = `Continue · ${timeText(saved.position)}`;
       prompt.classList.remove('hidden');
       resumeTimer = setTimeout(async () => {
-        if (pendingResume?.filePath !== filePath) return;
+        if (pendingResume?.filePath !== filePath || closing || generation !== openGeneration) return;
         pendingResume = null;
         prompt.classList.add('hidden');
         try { await video.play(); } catch (error) { reportError(`Could not start this video: ${error.message || error}`); }
       }, 5000);
     } else await video.play();
+    if (closing || generation !== openGeneration) return;
     $('player').classList.remove('video-opening');
   } catch (error) {
+    if (generation !== openGeneration) return;
     $('player').classList.remove('video-opening');
     clearInterval(progressTimer);
     progressTimer = null;
@@ -271,10 +323,12 @@ function seekBy(seconds) {
 }
 async function seekToPercentage(percent) {
   try {
-    const { currentTime, duration } = await video.getPlaybackInfo();
+    const { duration } = await video.getPlaybackInfo();
     if (duration > 0) {
       const position = duration * percent / 100;
-      await video.seekRelative(position - currentTime);
+      playbackState = { ...playbackState, currentTime: position, duration };
+      await video.seek(position);
+      updateProgress();
       showKeyboardStatus(timeText(position));
     }
   } catch (error) { reportError(`Seek failed: ${error.message || error}`); }
@@ -478,11 +532,7 @@ video.addEventListener('mpv-state', event => {
       window.player.setVideoAspect(video.videoWidth, video.videoHeight);
     }
   }
-  const now = performance.now();
-  if (now - lastProgressUiUpdate >= 250) {
-    lastProgressUiUpdate = now;
-    void updateProgress({ currentTime: event.detail.time, duration: event.detail.duration, paused: event.detail.status !== 'Playing' });
-  }
+  updateProgress({ currentTime: event.detail.time, duration: event.detail.duration, paused: event.detail.status !== 'Playing' });
 });
 video.addEventListener('mpv-error', event => reportError(`Video playback error: ${event.detail}`));
 window.player.onVideoOpen(item => openVideo(item.filePath, item.title));
@@ -527,18 +577,40 @@ $('subtitleSizeOptions').addEventListener('click', event => {
   const option = event.target.closest('[role="option"]');
   if (option) chooseSubtitleSetting('size', option.dataset.value);
 });
-$('timeline').addEventListener('pointerdown', () => { scrubbing = true; });
-$('timeline').addEventListener('input', () => { scrubbing = true; updateProgress(); });
+$('timeline').addEventListener('pointerdown', () => {
+  scrubbing = true;
+  scrubValue = Number($('timeline').value) || 0;
+});
+$('timeline').addEventListener('input', () => {
+  scrubbing = true;
+  scrubValue = Number($('timeline').value) || 0;
+  updateProgress();
+});
 $('timeline').addEventListener('change', async () => {
+  const value = Number($('timeline').value);
+  scrubbing = false;
   try {
     const { duration } = await video.getPlaybackInfo();
-    if (duration) await video.seek(Number($('timeline').value) / 1000 * duration);
+    if (duration) {
+      const target = value / 1000 * duration;
+      playbackState = { ...playbackState, currentTime: target, duration };
+      await video.seek(target);
+    }
   } catch (error) { reportError(`Seek failed: ${error.message || error}`); }
-  scrubbing = false;
   updateProgress();
   showControls();
 });
-$('timeline').addEventListener('pointercancel', () => { scrubbing = false; updateProgress(); });
+function endScrub() {
+  if (!scrubbing) return;
+  // Let a pending change event commit first; only an aborted click clears here.
+  setTimeout(() => {
+    if (!scrubbing) return;
+    scrubbing = false;
+    updateProgress();
+  }, 60);
+}
+$('timeline').addEventListener('pointerup', endScrub);
+$('timeline').addEventListener('pointercancel', endScrub);
 $('volume').addEventListener('input', () => {
   setVolume(Number($('volume').value));
 });

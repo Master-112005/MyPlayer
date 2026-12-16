@@ -51,7 +51,9 @@ mpv-video{opacity:1;transition:opacity .72s cubic-bezier(.22,.7,.2,1)}
 .duration{text-align:right}
 #timeline{flex:1;min-width:50px;height:17px;margin:0;accent-color:#fff;cursor:pointer;touch-action:none}
 .auto-hide{opacity:1;transition:opacity .32s,transform .32s}
-.auto-hide.faded{opacity:0;pointer-events:none}
+/* Remove hidden controls (and their backdrop blur layers) from compositing
+   during playback so the video surface gets every frame. */
+.auto-hide.faded{opacity:0;pointer-events:none;visibility:hidden;transition:opacity .32s,transform .32s,visibility 0s linear .32s}
 .bottom-controls.faded{transform:translate(-50%,7px)}
 .fullscreen.faded{transform:translate(-50%,7px)}
 .error{position:absolute;z-index:11;left:50%;bottom:85px;max-width:min(80%,620px);padding:10px 15px;transform:translateX(-50%);border:1px solid rgba(255,255,255,.2);border-radius:14px;background:rgba(0,0,0,.78);backdrop-filter:blur(20px);font-size:13px;text-align:center}
