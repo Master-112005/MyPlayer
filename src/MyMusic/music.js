@@ -107,6 +107,9 @@ let draggedIndex = -1;
 let draggedPath = '';
 let suppressRowClick = false;
 let visualizerContext, analyser, visualizerFrame;
+// Main colour of the current cover; null means the plain grey card.
+let visualizerTint = null;
+let visualizerTintSource = '';
 let edgeEnergy = 0;
 let edgeBeat = 0;
 let edgeFlowAngle = 0;
@@ -310,6 +313,58 @@ function setMuted(muted) {
   ui.miniMuteButton.title = muted ? 'Unmute' : 'Mute';
   localStorage.setItem('muted', String(muted));
 }
+// Picks the main colour of the cover so the waveform matches the song card.
+// Colourful pixels count more than grey, black or white ones.
+function setVisualizerTint(artwork) {
+  visualizerTintSource = artwork || '';
+  visualizerTint = null;
+  if (!artwork) return;
+  const image = new Image();
+  image.onload = () => {
+    if (visualizerTintSource !== artwork) return;
+    const size = 32, sample = document.createElement('canvas');
+    sample.width = size; sample.height = size;
+    const context = sample.getContext('2d', { willReadFrequently: true });
+    context.drawImage(image, 0, 0, size, size);
+    const pixels = context.getImageData(0, 0, size, size).data;
+    // Group pixels into 24 hue bands and use the heaviest one, so two
+    // different colours on a cover are not blended into a third.
+    const bands = Array.from({ length: 24 }, () => ({ weight: 0, r: 0, g: 0, b: 0 }));
+    for (let i = 0; i < pixels.length; i += 4) {
+      const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+      const max = Math.max(r, g, b), chroma = max - Math.min(r, g, b);
+      if (chroma < 24 || max < 40) continue;
+      const hue = rgbToHsl(r, g, b)[0];
+      const band = bands[Math.floor(hue / 15) % 24];
+      const weight = chroma / 255;
+      band.weight += weight; band.r += r * weight; band.g += g * weight; band.b += b * weight;
+    }
+    const best = bands.reduce((a, b) => (b.weight > a.weight ? b : a));
+    // Too little colour (black and white covers) keeps the grey waveform.
+    if (best.weight < size * size * 0.01) return;
+    const [hue, saturation, lightness] = rgbToHsl(best.r / best.weight, best.g / best.weight, best.b / best.weight);
+    visualizerTint = { hue, saturation, lightness };
+  };
+  image.src = artwork;
+}
+function rgbToHsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), chroma = max - min;
+  const lightness = (max + min) / 2;
+  if (!chroma) return [0, 0, lightness];
+  const saturation = chroma / (1 - Math.abs(2 * lightness - 1));
+  const sector = max === r ? ((g - b) / chroma + 6) % 6 : max === g ? (b - r) / chroma + 2 : (r - g) / chroma + 4;
+  return [sector * 60, saturation, lightness];
+}
+// Stays close to the cover's shade, within limits that show on black or white.
+function visualizerColor(alpha) {
+  const light = document.documentElement.dataset.theme === 'light';
+  if (!visualizerTint) return light ? `hsla(240, 3%, 50%, ${alpha})` : `hsla(0, 0%, 82%, ${alpha})`;
+  const saturation = Math.round(Math.min(0.9, Math.max(0.45, visualizerTint.saturation)) * 100);
+  const [low, high] = light ? [0.35, 0.52] : [0.5, 0.68];
+  const lightness = Math.round(Math.min(high, Math.max(low, visualizerTint.lightness)) * 100);
+  return `hsla(${Math.round(visualizerTint.hue)}, ${saturation}%, ${lightness}%, ${alpha})`;
+}
 function drawVisualizer() {
   const canvas = ui.visualizer;
   const shell = document.querySelector('.window-shell');
@@ -365,9 +420,9 @@ function drawVisualizer() {
     }
     const bars = 34, gap = 2, barWidth = (width - gap * (bars - 1)) / bars;
     const waveform = context.createLinearGradient(0, height * .2, 0, height * .8);
-    waveform.addColorStop(0, 'rgba(255,255,255,.55)');
-    waveform.addColorStop(.5, 'rgba(255,255,255,.98)');
-    waveform.addColorStop(1, 'rgba(255,255,255,.55)');
+    waveform.addColorStop(0, visualizerColor(.85));
+    waveform.addColorStop(.5, visualizerColor(1));
+    waveform.addColorStop(1, visualizerColor(.85));
     context.fillStyle = waveform;
     // Bars stop at 16 kHz: most encoders cut everything above that, which
     // would otherwise spend the last stretch of the waveform on silence.
@@ -1297,6 +1352,7 @@ function resetArtwork() {
   document.querySelector('.window-shell').style.setProperty('--mini-edge-wobble', '0');
   ui.artwork.classList.remove('has-art');
   ui.artwork.style.backgroundImage = '';
+  setVisualizerTint('');
   ui.artwork.querySelector('.cover-glyph').textContent = '?';
   updateNowPlaying();
 }
@@ -1348,6 +1404,7 @@ async function playTrack(index, autoplay = true, oneOff = false) {
       if (info?.artwork) {
         ui.artwork.style.backgroundImage = `url("${info.artwork}")`;
         ui.artwork.classList.add('has-art');
+        setVisualizerTint(info.artwork);
       }
       updateNowPlaying();
       if (info?.duration && !Number.isFinite(audio.duration)) ui.duration.textContent = formatTime(info.duration);
