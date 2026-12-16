@@ -1448,15 +1448,23 @@ ipcMain.handle('set-video-aspect', (event, width, height) => {
   const aspect = width / height;
   if (aspect < 0.5 || aspect > 3) return false;
   if (videoWindowFullscreen) return true;
-  const area = screen.getDisplayMatching(videoWindow.getBounds()).workArea;
+  const bounds = videoWindow.getBounds();
+  const area = screen.getDisplayMatching(bounds).workArea;
   const maxWidth = Math.max(320, Math.min(area.width - 32, 1440));
   const maxHeight = Math.max(180, Math.min(area.height - 64, 900));
-  let newWidth = maxWidth;
+  // Keep the player at its current size and only fit the new aspect ratio
+  // inside it; opening a video must never grow the small player window.
+  const fitWidth = Math.min(bounds.width, maxWidth);
+  const fitHeight = Math.min(bounds.height, maxHeight);
+  let newWidth = fitWidth;
   let newHeight = newWidth / aspect;
-  if (newHeight > maxHeight) { newHeight = maxHeight; newWidth = newHeight * aspect; }
+  if (newHeight > fitHeight) { newHeight = fitHeight; newWidth = newHeight * aspect; }
   videoWindow.setAspectRatio(aspect);
-  videoWindow.setSize(Math.round(newWidth), Math.round(newHeight));
-  videoWindow.setPosition(area.x + Math.round((area.width - newWidth) / 2), area.y + Math.round((area.height - newHeight) / 2));
+  const resized = Math.abs(newWidth - bounds.width) >= 1 || Math.abs(newHeight - bounds.height) >= 1;
+  if (resized) {
+    videoWindow.setSize(Math.round(newWidth), Math.round(newHeight));
+    videoWindow.setPosition(area.x + Math.round((area.width - newWidth) / 2), area.y + Math.round((area.height - newHeight) / 2));
+  }
   return true;
 });
 ipcMain.handle('set-video-fullscreen', (event, fullscreen) => {
