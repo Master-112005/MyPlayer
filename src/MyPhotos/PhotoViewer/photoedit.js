@@ -930,7 +930,7 @@ export function createPhotoEditor({
   function onViewWheel(event) {
     if (!state.open || state.cropMode) return;
     event.preventDefault();
-    const factor = Math.exp(-event.deltaY * 0.0015);
+    const factor = Math.exp(-event.deltaY * 0.003);
     setViewZoom(state.viewZoom * factor, { x: event.clientX, y: event.clientY });
   }
 

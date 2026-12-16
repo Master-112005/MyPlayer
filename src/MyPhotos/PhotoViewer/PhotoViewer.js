@@ -1,5 +1,5 @@
 import { createPhotoEditor } from './photoedit.js';
-import { initAppSelects } from '../../utilities/app-select.js';
+import { initAppSelects } from '../../utilities/Select.js';
 
 const $ = id => document.getElementById(id);
 const playerApi = window.player;
@@ -349,16 +349,40 @@ function applyTransform() {
   stage.classList.toggle('zoomed', state.zoom > 1.001);
 }
 
+function imageFitSize() {
+  if (!image.naturalWidth || !image.naturalHeight) return { width: 0, height: 0 };
+  const width = image.offsetWidth;
+  const height = image.offsetHeight;
+  if (state.rotation === 90 || state.rotation === 270) return { width: height, height: width };
+  return { width, height };
+}
+
 function clampPan() {
-  const maxX = Math.max(0, (state.zoom - 1) * stage.clientWidth / 2);
-  const maxY = Math.max(0, (state.zoom - 1) * stage.clientHeight / 2);
+  const fit = imageFitSize();
+  const maxX = Math.max(0, (fit.width * state.zoom - imageWrap.clientWidth) / 2);
+  const maxY = Math.max(0, (fit.height * state.zoom - imageWrap.clientHeight) / 2);
   state.panX = clamp(state.panX, -maxX, maxX);
   state.panY = clamp(state.panY, -maxY, maxY);
 }
 
-function setZoom(value, keepPan = false) {
-  state.zoom = clamp(Number(value) || 1, 1, 8);
-  if (state.zoom <= 1.001) state.zoom = 1;
+// Keep the image point under the cursor fixed while the zoom changes, the way
+// Windows Photos does. `anchor` is a client-space point (the wheel cursor).
+function setZoom(value, keepPan = false, anchor = null) {
+  const previous = state.zoom;
+  let zoom = clamp(Number(value) || 1, 1, 8);
+  if (zoom <= 1.001) zoom = 1;
+  if (anchor && zoom !== previous && zoom !== 1) {
+    // The image centre in screen space is the transform origin offset by pan.
+    const rect = image.getBoundingClientRect();
+    if (rect.width && rect.height) {
+      const ratio = zoom / previous;
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      state.panX += (1 - ratio) * (anchor.x - centerX);
+      state.panY += (1 - ratio) * (anchor.y - centerY);
+    }
+  }
+  state.zoom = zoom;
   if (!keepPan || state.zoom === 1) { state.panX = 0; state.panY = 0; }
   clampPan();
   applyTransform();
@@ -747,8 +771,8 @@ function wireEvents() {
   stage.addEventListener('wheel', event => {
     if (isEditing()) return;
     event.preventDefault();
-    const factor = Math.exp(-event.deltaY * 0.0015);
-    setZoom(state.zoom * factor, true);
+    const factor = Math.exp(-event.deltaY * 0.003);
+    setZoom(state.zoom * factor, true, { x: event.clientX, y: event.clientY });
   }, { passive: false });
 
   stage.addEventListener('pointerdown', event => {
@@ -776,7 +800,7 @@ function wireEvents() {
 
   stage.addEventListener('dblclick', event => {
     if (isEditing() || event.target.closest('button')) return;
-    setZoom(state.zoom > 1.001 ? 1 : 2.2);
+    setZoom(state.zoom > 1.001 ? 1 : 2.2, true, { x: event.clientX, y: event.clientY });
   });
 
   document.addEventListener('keydown', event => {

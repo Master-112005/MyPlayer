@@ -1,4 +1,4 @@
-import { initAppSelects } from '../utilities/app-select.js';
+import { initAppSelects } from '../utilities/Select.js';
 
 const $ = id => document.getElementById(id);
 const playerApi = window.player;
