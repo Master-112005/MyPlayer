@@ -492,14 +492,29 @@ function setMainWindowFullscreen(fullscreen) {
   return mainWindowFullscreen;
 }
 
+// The MyMusic interface renders 10% larger than its design baseline. Browser
+// zoom scales the whole UI (text, icons, spacing and artwork) and the window
+// bounds scale by the same factor so the layout keeps its designed proportions.
+const MUSIC_UI_SCALE = 1.10;
+const scaleMusicBounds = (width, height, minWidth, minHeight, maxWidth, maxHeight) => ({
+  width: Math.round(width * MUSIC_UI_SCALE),
+  height: Math.round(height * MUSIC_UI_SCALE),
+  minWidth: Math.round(minWidth * MUSIC_UI_SCALE),
+  minHeight: Math.round(minHeight * MUSIC_UI_SCALE),
+  maxWidth: Math.round(maxWidth * MUSIC_UI_SCALE),
+  maxHeight: Math.round(maxHeight * MUSIC_UI_SCALE)
+});
+const MUSIC_WINDOW_PRESET = scaleMusicBounds(350, 600, 320, 550, 430, 740);
+
 function createWindow(mode) {
   const cinema = mode === 'cinema';
   const photos = mode === 'photos';
+  const music = !cinema && !photos;
   const dimensions = cinema
     ? { width: 1000, height: 720, minWidth: 640, minHeight: 520, maxWidth: 1500, maxHeight: 1100 }
     : photos
       ? { width: 1000, height: 720, minWidth: 640, minHeight: 520, maxWidth: 1500, maxHeight: 1100 }
-      : { width: 350, height: 600, minWidth: 320, minHeight: 550, maxWidth: 430, maxHeight: 740 };
+      : { ...MUSIC_WINDOW_PRESET };
   mainWindowMiniMode = false;
   const windowIcon = windowIconPath(mode);
   mainWindow = new BrowserWindow({
@@ -513,6 +528,7 @@ function createWindow(mode) {
   });
   setWindowTaskbarIdentity(mainWindow, mode);
   const window = mainWindow;
+  if (music) window.webContents.on('dom-ready', () => window.webContents.setZoomFactor(MUSIC_UI_SCALE));
   let rendererRecoveryAttempted = false;
   window.webContents.on('render-process-gone', (_event, details) => {
     logStabilityEvent('renderer-gone', {
@@ -1510,7 +1526,7 @@ ipcMain.handle('set-window-fullscreen', (event, fullscreen) => {
 });
 ipcMain.handle('get-window-fullscreen', event => Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && mainWindowFullscreen));
 ipcMain.handle('set-app-mode', (_event, mode) => {  const presets = {
-    music: { width: 350, height: 600, minWidth: 320, minHeight: 550, maxWidth: 430, maxHeight: 740, title: 'MyMusic' },
+    music: { ...MUSIC_WINDOW_PRESET, title: 'MyMusic' },
     cinema: { width: 1000, height: 720, minWidth: 640, minHeight: 520, maxWidth: 1500, maxHeight: 1100, title: 'MyCinema' },
     photos: { width: 1000, height: 720, minWidth: 640, minHeight: 520, maxWidth: 1500, maxHeight: 1100, title: 'MyPhotos' }
   };
@@ -1522,6 +1538,7 @@ ipcMain.handle('set-app-mode', (_event, mode) => {  const presets = {
   mainWindow.setAlwaysOnTop(false);
   mainWindow.setMaximizable(true);
   mainWindow.setResizable(true);
+  mainWindow.webContents.setZoomFactor(mode === 'music' ? MUSIC_UI_SCALE : 1);
   mainWindow.setMinimumSize(preset.minWidth, preset.minHeight);
   mainWindow.setMaximumSize(preset.maxWidth, preset.maxHeight);
   mainWindow.setSize(preset.width, preset.height);
@@ -1561,10 +1578,11 @@ ipcMain.handle('set-mini-mode', (event, mini) => {
   if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || typeof mini !== 'boolean') return false;
   // The mini player was enlarged by 14%, then trimmed twice by 4% of each
   // result, so the window and its web contents zoom scale together at about
-  // 5.1% over the original widget.
+  // 5.1% over the original widget. The MyMusic UI scale increase applies only
+  // to the main window, so the mini player keeps its previous size.
   const miniScale = 1.14 * 0.96 * 0.96;
-  const width = mini ? Math.round(440 * miniScale) : 350;
-  const height = mini ? Math.round(140 * miniScale) : 600;
+  const width = mini ? Math.round(440 * miniScale) : MUSIC_WINDOW_PRESET.width;
+  const height = mini ? Math.round(140 * miniScale) : MUSIC_WINDOW_PRESET.height;
   const area = screen.getDisplayMatching(mainWindow.getBounds()).workArea;
   const target = {
     x: area.x + Math.round((area.width - width) / 2),
@@ -1579,11 +1597,11 @@ ipcMain.handle('set-mini-mode', (event, mini) => {
     mainWindow.setResizable(false);
     mainWindow.setMinimumSize(320, 128);
     mainWindow.setMaximumSize(area.width, area.height);
-    mainWindow.webContents.setZoomFactor(mini ? miniScale : 1);
+    mainWindow.webContents.setZoomFactor(mini ? miniScale : MUSIC_UI_SCALE);
     mainWindow.setBounds(target);
     mainWindow.setResizable(!mini);
-    mainWindow.setMinimumSize(mini ? Math.round(400 * miniScale) : 320, mini ? Math.round(128 * miniScale) : 550);
-    mainWindow.setMaximumSize(mini ? Math.round(560 * miniScale) : 430, mini ? Math.round(180 * miniScale) : 740);
+    mainWindow.setMinimumSize(mini ? Math.round(400 * miniScale) : MUSIC_WINDOW_PRESET.minWidth, mini ? Math.round(128 * miniScale) : MUSIC_WINDOW_PRESET.minHeight);
+    mainWindow.setMaximumSize(mini ? Math.round(560 * miniScale) : MUSIC_WINDOW_PRESET.maxWidth, mini ? Math.round(180 * miniScale) : MUSIC_WINDOW_PRESET.maxHeight);
     const bounds = mainWindow.getBounds();
     if (!matchesTargetSize(bounds)) throw new Error(`Unexpected window size ${bounds.width}x${bounds.height}; expected about ${width}x${height}`);
     mainWindowMiniMode = mini;

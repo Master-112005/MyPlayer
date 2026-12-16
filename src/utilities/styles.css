@@ -773,3 +773,13 @@ html.app-fullscreen,html.app-fullscreen body{background-color:#0b0c0e;border-rad
 @keyframes app-select-up-in{from{opacity:0;transform:translateY(3px) scale(.98)}to{opacity:1;transform:none}}
 .app-select-option{width:100%;min-height:30px;padding:0 10px;border:1px solid transparent;border-radius:9px;background:transparent;color:rgba(255,255,255,.78);font:inherit;font-size:var(--app-select-font);letter-spacing:.1px;text-align:left;white-space:nowrap;cursor:pointer;transition:background .14s,border-color .14s,color .14s}
 .app-select-option:hover,.app-select-option:focus-visible,.app-select-option[aria-selected="true"]{border-color:rgba(255,255,255,.2);background:linear-gradient(145deg,rgba(255,255,255,.2),rgba(255,255,255,.08));color:#fff;outline:none}
+
+/* Background theme switch: the white theme inverts the monochrome glass UI
+   while photos, thumbnails and artwork are inverted back to their true colors. */
+html[data-theme="light"]{filter:invert(1)}
+html[data-theme="light"] img,html[data-theme="light"] .has-art,html[data-theme="light"] .has-cover,html[data-theme="light"] dialog{filter:invert(1)}
+.theme-toggle .moon-icon{display:none}
+html[data-theme="light"] .theme-toggle .sun-icon{display:none}
+html[data-theme="light"] .theme-toggle .moon-icon{display:block}
+.artwork-wrap>.theme-toggle{right:47px}
+.mini-mode .theme-toggle{display:none}
