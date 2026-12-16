@@ -336,6 +336,8 @@ let activeVideoItem = null;
 let videoRendererRecoveryPending = false;
 let videoRendererRecoveryAttempts = 0;
 let videoStableTimer;
+let videoWindowClosing = false;
+let videoReopenRequest = null;
 let photoWindow;
 let photoWindowReady = false;
 let pendingPhotoPayload = null;
@@ -390,6 +392,20 @@ crashReporter.start({
   uploadToServer: false
 });
 
+// Write JSON to a temp file and rename it into place so a crash or power loss
+// mid-write can never leave a truncated settings/resume file behind.
+async function writeJsonAtomic(filePath, value) {
+  const temp = `${filePath}.${process.pid}.tmp`;
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(temp, JSON.stringify(value), 'utf8');
+  try { await fs.rename(temp, filePath); }
+  catch (error) {
+    await fs.rm(temp, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+const MAX_RESUME_ENTRIES = 400;
+
 async function loadCinemaSettings() {
   if (!cinemaSettingsLoad) cinemaSettingsLoad = (async () => {
     try {
@@ -405,7 +421,7 @@ async function saveCinemaSettings(patch) {
   await loadCinemaSettings();
   const updated = { ...cinemaSettings, ...patch };
   try {
-    await fs.writeFile(path.join(app.getPath('userData'), 'mycinema-settings.json'), JSON.stringify(updated), 'utf8');
+    await writeJsonAtomic(path.join(app.getPath('userData'), 'mycinema-settings.json'), updated);
     cinemaSettings = updated;
     return true;
   } catch (error) {
@@ -432,14 +448,16 @@ async function getVideoResumeEntries() {
 async function saveVideoResumePosition(filePath, position, duration) {
   const entries = await getVideoResumeEntries();
   const key = path.resolve(filePath).toLocaleLowerCase();
-  if (position < 10 || duration > 0 && position >= duration - 10) entries.delete(key);
-  else if (position >= 10 && Number.isFinite(duration) && duration > 0) entries.set(key, { position, duration });
-  else return true;
+  if (position < 10 || duration > 0 && position >= duration - 10) {
+    if (!entries.delete(key)) return true;
+  } else if (position >= 10 && Number.isFinite(duration) && duration > 0) {
+    // Re-insert so the Map stays ordered by most recently watched.
+    entries.delete(key);
+    entries.set(key, { position, duration });
+    while (entries.size > MAX_RESUME_ENTRIES) entries.delete(entries.keys().next().value);
+  } else return true;
   const storePath = path.join(app.getPath('userData'), 'mycinema-resume.json');
-  const write = videoResumeWrite.then(async () => {
-    await fs.mkdir(path.dirname(storePath), { recursive: true });
-    await fs.writeFile(storePath, JSON.stringify(Object.fromEntries(entries)), 'utf8');
-  });
+  const write = videoResumeWrite.then(() => writeJsonAtomic(storePath, Object.fromEntries(entries)));
   videoResumeWrite = write.catch(error => console.error('Could not save MyCinema playback position:', error));
   await videoResumeWrite;
   return true;
@@ -462,34 +480,101 @@ function attachMpvWindow(window) {
   });
 }
 
+// Why fullscreen used to "jump": every window in MyPlayer is frameless and
+// transparent, and fullscreen is a manual resize of that window. Windows moves
+// and resizes such a window in one go, but the page inside it repaints a frame
+// or more later, so for a moment the old, smaller picture is drawn at the new
+// position (shifted left), then the page catches up and fills the screen. The
+// in-page fade only covers the page content, never the window rectangle, so it
+// could not hide that.
+//
+// The fix is to hide the window itself (opacity) for the instant it changes
+// geometry: fade out, resize while invisible, wait until the OS has applied the
+// bounds and the page has repainted at the new size, then fade back in. If
+// setOpacity is ever unavailable the code simply falls back to a direct resize.
+const MASK_GEOMETRY_CHANGES = process.platform === 'win32';
+const geometryBusy = new WeakSet();
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function fadeWindowOpacity(window, from, to, ms) {
+  const steps = Math.max(1, Math.round(ms / 16));
+  for (let step = 1; step <= steps; step++) {
+    if (window.isDestroyed()) return;
+    try { window.setOpacity(from + (to - from) * (step / steps)); } catch { return; }
+    await sleep(16);
+  }
+}
+
+async function settleWindowGeometry(window, target) {
+  const deadline = Date.now() + 400;
+  while (target && !window.isDestroyed() && Date.now() < deadline) {
+    const bounds = window.getBounds();
+    if (Math.abs(bounds.x - target.x) <= 2 && Math.abs(bounds.y - target.y) <= 2
+      && Math.abs(bounds.width - target.width) <= 2 && Math.abs(bounds.height - target.height) <= 2) break;
+    await sleep(16);
+  }
+  if (window.isDestroyed()) return;
+  try { window.webContents.invalidate?.(); } catch {}
+  // Give Chromium a few frames to resize its surface and repaint at the new
+  // size while the window is still invisible.
+  await sleep(110);
+}
+
+// Runs `apply` (the native move/resize/fullscreen calls) while the window is hidden.
+async function changeWindowGeometry(window, apply, target) {
+  if (!MASK_GEOMETRY_CHANGES) { apply(); return; }
+  let masked = false;
+  try {
+    await fadeWindowOpacity(window, 1, 0, 80);
+    masked = true;
+    if (window.isDestroyed()) return;
+    apply();
+    await settleWindowGeometry(window, target);
+  } finally {
+    if (masked && !window.isDestroyed()) {
+      await fadeWindowOpacity(window, 0, 1, 120);
+      try { window.setOpacity(1); } catch {}
+    }
+  }
+}
+
 // Fullscreen for the MyCinema and MyPhotos home screens fills the whole work
 // area, leaving the Windows taskbar visible. Raising the maximum size first is
 // required because those windows are capped at 1500x1100, and the OS will not
-// grow a window past its maximum size.
-//
-// The outer window resize cannot be tweened smoothly on Windows (each
-// programmatic resize stalls DWM for 100ms+), so it happens in one step while
-// the renderer covers the screen with a fade, the same way the cinema player
-// hides its own fullscreen switch.
-function setMainWindowFullscreen(fullscreen) {
+// grow a window past its maximum size. When leaving fullscreen the bounds are
+// restored first and the smaller maximum size second, otherwise the window would
+// be clamped to 1500x1100 in the top-left corner on the way back.
+async function setMainWindowFullscreen(fullscreen) {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
   const window = mainWindow;
-  if (fullscreen === mainWindowFullscreen) return mainWindowFullscreen;
-  if (fullscreen) {
-    mainWindowRestoreBounds = window.getBounds();
-    mainWindowRestoreMaxSize = window.getMaximumSize();
-    const area = screen.getDisplayMatching(window.getBounds()).workArea;
-    window.setMaximumSize(area.width, area.height);
-    window.setBounds(area);
-  } else {
-    if (mainWindowRestoreMaxSize) window.setMaximumSize(mainWindowRestoreMaxSize[0], mainWindowRestoreMaxSize[1]);
-    if (mainWindowRestoreBounds) window.setBounds(mainWindowRestoreBounds);
-    mainWindowRestoreBounds = null;
-    mainWindowRestoreMaxSize = null;
+  if (fullscreen === mainWindowFullscreen || geometryBusy.has(window)) return mainWindowFullscreen;
+  geometryBusy.add(window);
+  try {
+    if (fullscreen) {
+      mainWindowRestoreBounds = window.getBounds();
+      mainWindowRestoreMaxSize = window.getMaximumSize();
+      const area = screen.getDisplayMatching(window.getBounds()).workArea;
+      await changeWindowGeometry(window, () => {
+        window.setMaximumSize(area.width, area.height);
+        window.setBounds(area);
+      }, area);
+    } else {
+      const bounds = mainWindowRestoreBounds;
+      const maxSize = mainWindowRestoreMaxSize;
+      await changeWindowGeometry(window, () => {
+        if (bounds) window.setBounds(bounds);
+        if (maxSize) window.setMaximumSize(maxSize[0], maxSize[1]);
+      }, bounds);
+      mainWindowRestoreBounds = null;
+      mainWindowRestoreMaxSize = null;
+    }
+    if (window.isDestroyed()) return false;
+    mainWindowFullscreen = fullscreen;
+    if (window.webContents.getURL()) window.webContents.send('window-fullscreen-changed', mainWindowFullscreen);
+    return mainWindowFullscreen;
+  } finally {
+    geometryBusy.delete(window);
   }
-  mainWindowFullscreen = fullscreen;
-  if (!window.isDestroyed() && window.webContents.getURL()) window.webContents.send('window-fullscreen-changed', mainWindowFullscreen);
-  return mainWindowFullscreen;
 }
 
 // The MyMusic interface renders 10% larger than its design baseline. Browser
@@ -537,9 +622,9 @@ function createWindow(mode) {
       exitCode: details.exitCode
     });
   });
-  if (!cinema) {
+  {
     window.webContents.on('render-process-gone', (_event, details) => {
-      console.error(`MyMusic renderer exited: ${details.reason} (code ${details.exitCode})`);
+      console.error(`${cinema ? 'MyCinema' : photos ? 'MyPhotos' : 'MyMusic'} renderer exited: ${details.reason} (code ${details.exitCode})`);
       if (details.reason === 'clean-exit' || rendererRecoveryAttempted) return;
       rendererRecoveryAttempted = true;
       setTimeout(() => {
@@ -584,6 +669,12 @@ function createVideoWindow(filePath, title) {
   const video = { filePath, title };
   activeVideoItem = video;
   videoRendererRecoveryAttempts = 0;
+  if (videoWindow && !videoWindow.isDestroyed() && videoWindowClosing) {
+    // The previous player is still shutting down; start the new video as soon
+    // as it is gone instead of sending it to a renderer that is being torn down.
+    videoReopenRequest = video;
+    return true;
+  }
   if (videoWindow && !videoWindow.isDestroyed()) {
     if (readyVideoWindows.has(videoWindow)) videoWindow.webContents.send('video-open', video);
     else pendingVideos.set(videoWindow, video);
@@ -599,6 +690,7 @@ function createVideoWindow(filePath, title) {
   const width = Math.min(1100, area.width - 32);
   const height = Math.round(width * 9 / 16);
   videoWindowFullscreen = false;
+  videoWindowClosing = false;
   videoWindowRestoreBounds = null;
   videoWindowRestoreMaxSize = null;
   videoWindow = new BrowserWindow({
@@ -633,7 +725,9 @@ function createVideoWindow(filePath, title) {
         videoRendererRecoveryPending = false;
         return;
       }
-      window.loadFile(path.join(sourceRoot, 'MyCinema', 'CinemaPlayer', 'CinemaPlayer.html'), { query: target })
+      // `recovered` tells the player to continue from the last saved position
+      // instead of asking, so a renderer crash costs the viewer a second or two.
+      window.loadFile(path.join(sourceRoot, 'MyCinema', 'CinemaPlayer', 'CinemaPlayer.html'), { query: { ...target, recovered: '1' } })
         .catch(() => { videoRendererRecoveryPending = false; });
     }, 300);
   });
@@ -644,6 +738,18 @@ function createVideoWindow(filePath, title) {
   });
   window.on('leave-full-screen', () => {
     if (!window.isDestroyed()) window.webContents.send('video-fullscreen-changed', videoWindowFullscreen);
+  });
+  // A fullscreen player pinned above every window would trap the user if they
+  // Alt+Tab away (or another app needs attention), so only hold the top-most
+  // level while the player itself has focus.
+  window.on('blur', () => {
+    if (!window.isDestroyed() && videoWindowFullscreen) window.setAlwaysOnTop(false);
+  });
+  window.on('focus', () => {
+    if (!window.isDestroyed() && videoWindowFullscreen) {
+      window.setAlwaysOnTop(true, 'screen-saver');
+      window.moveTop();
+    }
   });
   window.webContents.on('did-finish-load', () => {
     if (window.isDestroyed()) return;
@@ -664,15 +770,24 @@ function createVideoWindow(filePath, title) {
     window.webContents.send('video-window-shown');
   });
   window.once('closed', () => {
-    if (videoWindow === window) {
+    const wasCurrent = videoWindow === window;
+    if (wasCurrent) {
       videoWindow = null;
       activeVideoItem = null;
+      videoWindowClosing = false;
     }
     clearTimeout(videoStableTimer);
     videoRendererRecoveryPending = false;
     videoWindowRestoreBounds = null;
     videoWindowRestoreMaxSize = null;
     videoWindowFullscreen = false;
+    readyVideoWindows.delete(window);
+    pendingVideos.delete(window);
+    const reopen = wasCurrent ? videoReopenRequest : null;
+    videoReopenRequest = null;
+    if (reopen && validVideoPath(reopen.filePath)) {
+      setTimeout(() => { if (!videoWindow) createVideoWindow(reopen.filePath, reopen.title); }, 50);
+    }
   });
   window.loadFile(path.join(sourceRoot, 'MyCinema', 'CinemaPlayer', 'CinemaPlayer.html'), { query: video });
   return true;
@@ -864,17 +979,40 @@ ipcMain.handle('track-search-info', async (_event, filePath, includeLyrics = tru
     };
   } catch { return null; }
 });
+// Extensions that Windows associates with video but that, in a media folder,
+// are almost always something else (data files, tracker music, raw dumps).
+// They stay openable through file association; they are just not indexed.
+const libraryExcludedVideoExtensions = new Set(['.dat', '.mod', '.mp2', '.str', '.rec', '.cam', '.tp', '.rv', '.yuv', '.cine', '.drc', '.dsm', '.mpv', '.mpv2', '.nut', '.bik', '.smk', '.roq', '.fli', '.flc']);
+const skippedScanFolders = new Set(['node_modules', '$recycle.bin', 'system volume information', '$windows.~bt']);
+const MAX_LIBRARY_VIDEOS = 20000;
+
 async function scanVideoFolder(folder) {
   const videos = [];
   const pending = [folder];
-  while (pending.length) {
+  let visited = 0;
+  while (pending.length && videos.length < MAX_LIBRARY_VIDEOS) {
     const current = pending.pop();
     let entries;
     try { entries = await fs.readdir(current, { withFileTypes: true }); } catch { continue; }
+    // Give the event loop (and so the UI and any playing video) a turn on
+    // very large trees instead of hogging the main process.
+    if (++visited % 40 === 0) await new Promise(resolve => setImmediate(resolve));
     for (const entry of entries) {
-      const fullPath = path.join(current, entry.name);
-      if (entry.isDirectory() && !entry.name.startsWith('.')) pending.push(fullPath);
-      else if (entry.isFile() && videoExtensions.has(path.extname(entry.name).toLowerCase())) videos.push({ path: fullPath, folder: current, title: path.basename(entry.name, path.extname(entry.name)), filename: entry.name });
+      const name = entry.name;
+      const fullPath = path.join(current, name);
+      if (entry.isDirectory()) {
+        if (!name.startsWith('.') && !skippedScanFolders.has(name.toLowerCase())) pending.push(fullPath);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const extension = path.extname(name).toLowerCase();
+      if (!videoExtensions.has(extension) || libraryExcludedVideoExtensions.has(extension)) continue;
+      // `.ts` is also TypeScript; real transport streams are never tiny.
+      if (extension === '.ts') {
+        try { if ((await fs.stat(fullPath)).size < 1024 * 1024) continue; } catch { continue; }
+      }
+      videos.push({ path: fullPath, folder: current, title: path.basename(name, path.extname(name)), filename: name });
+      if (videos.length >= MAX_LIBRARY_VIDEOS) break;
     }
   }
   return videos.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' }));
@@ -1326,32 +1464,43 @@ ipcMain.handle('photo-data', async (event, filePath, maxSize) => {
     return null;
   }
 });
-ipcMain.handle('set-photo-fullscreen', (event, fullscreen) => {
+ipcMain.handle('set-photo-fullscreen', async (event, fullscreen) => {
   if (!photoWindow || photoWindow.isDestroyed() || event.sender !== photoWindow.webContents || typeof fullscreen !== 'boolean') return false;
   const window = photoWindow;
-  if (process.platform === 'win32') {
-    if (fullscreen) {
-      if (!photoWindowFullscreen) {
+  if (fullscreen === photoWindowFullscreen || geometryBusy.has(window)) return photoWindowFullscreen;
+  geometryBusy.add(window);
+  try {
+    if (process.platform === 'win32') {
+      if (fullscreen) {
         photoWindowRestoreBounds = window.getBounds();
         photoWindowRestoreMaxSize = window.getMaximumSize();
+        // The photo viewer fills the work area instead of covering the Windows
+        // taskbar. Only the cinema player hides the taskbar.
+        const area = screen.getDisplayMatching(window.getBounds()).workArea;
+        await changeWindowGeometry(window, () => {
+          window.setMaximumSize(area.width, area.height);
+          window.setBounds(area);
+        }, area);
+      } else {
+        const bounds = photoWindowRestoreBounds;
+        const maxSize = photoWindowRestoreMaxSize;
+        await changeWindowGeometry(window, () => {
+          if (bounds) window.setBounds(bounds);
+          if (maxSize) window.setMaximumSize(maxSize[0], maxSize[1]);
+        }, bounds);
+        photoWindowRestoreBounds = null;
+        photoWindowRestoreMaxSize = null;
       }
-      // The photo viewer fills the work area instead of covering the Windows
-      // taskbar. Only the cinema player hides the taskbar.
-      const area = screen.getDisplayMatching(window.getBounds()).workArea;
-      window.setMaximumSize(area.width, area.height);
-      window.setBounds(area);
     } else {
-      if (photoWindowRestoreBounds) window.setBounds(photoWindowRestoreBounds);
-      if (photoWindowRestoreMaxSize) window.setMaximumSize(photoWindowRestoreMaxSize[0], photoWindowRestoreMaxSize[1]);
-      photoWindowRestoreBounds = null;
-      photoWindowRestoreMaxSize = null;
+      window.setFullScreen(fullscreen);
     }
-  } else {
-    window.setFullScreen(fullscreen);
+    if (window.isDestroyed()) return false;
+    photoWindowFullscreen = fullscreen;
+    window.webContents.send('photo-fullscreen-changed', photoWindowFullscreen);
+    return photoWindowFullscreen;
+  } finally {
+    geometryBusy.delete(window);
   }
-  photoWindowFullscreen = fullscreen;
-  if (!window.isDestroyed()) window.webContents.send('photo-fullscreen-changed', photoWindowFullscreen);
-  return photoWindowFullscreen;
 });
 ipcMain.handle('save-photo-edit', async (event, filePath, data, format, mode) => {
   if (!photoWindow || event.sender !== photoWindow.webContents || !validPhotoPath(filePath)) return null;
@@ -1478,49 +1627,68 @@ ipcMain.handle('set-video-aspect', (event, width, height) => {
   videoWindow.setAspectRatio(aspect);
   const resized = Math.abs(newWidth - bounds.width) >= 1 || Math.abs(newHeight - bounds.height) >= 1;
   if (resized) {
-    videoWindow.setSize(Math.round(newWidth), Math.round(newHeight));
-    videoWindow.setPosition(area.x + Math.round((area.width - newWidth) / 2), area.y + Math.round((area.height - newHeight) / 2));
+    // One call: resizing and then repositioning separately makes the window
+    // visibly slide sideways when a video of a different shape opens.
+    videoWindow.setBounds({
+      x: area.x + Math.round((area.width - newWidth) / 2),
+      y: area.y + Math.round((area.height - newHeight) / 2),
+      width: Math.round(newWidth),
+      height: Math.round(newHeight)
+    });
   }
   return true;
 });
-ipcMain.handle('set-video-fullscreen', (event, fullscreen) => {
+ipcMain.handle('set-video-fullscreen', async (event, fullscreen) => {
   if (!videoWindow || videoWindow.isDestroyed() || event.sender !== videoWindow.webContents || typeof fullscreen !== 'boolean') return false;
-  if (process.platform === 'win32') {
-    if (fullscreen) {
-      if (!videoWindowFullscreen) {
-        videoWindowRestoreBounds = videoWindow.getBounds();
-        videoWindowRestoreMaxSize = videoWindow.getMaximumSize();
+  const window = videoWindow;
+  if (fullscreen === videoWindowFullscreen || geometryBusy.has(window)) return videoWindowFullscreen;
+  geometryBusy.add(window);
+  try {
+    if (process.platform === 'win32') {
+      if (fullscreen) {
+        videoWindowRestoreBounds = window.getBounds();
+        videoWindowRestoreMaxSize = window.getMaximumSize();
+        const displayBounds = screen.getDisplayMatching(window.getBounds()).bounds;
+        await changeWindowGeometry(window, () => {
+          window.setMaximumSize(displayBounds.width, displayBounds.height);
+          videoWindowFullscreen = true;
+          window.setKiosk(true);
+          window.setFullScreen(true);
+          window.setAlwaysOnTop(true, 'screen-saver');
+          window.moveTop();
+        }, displayBounds);
+      } else {
+        const bounds = videoWindowRestoreBounds;
+        const maxSize = videoWindowRestoreMaxSize;
+        await changeWindowGeometry(window, () => {
+          videoWindowFullscreen = false;
+          window.setAlwaysOnTop(false);
+          window.setFullScreen(false);
+          window.setKiosk(false);
+          // Bounds first, smaller maximum size second (see setMainWindowFullscreen).
+          if (bounds) window.setBounds(bounds);
+          if (maxSize) window.setMaximumSize(maxSize[0], maxSize[1]);
+        }, bounds);
+        videoWindowRestoreBounds = null;
+        videoWindowRestoreMaxSize = null;
       }
-      const displayBounds = screen.getDisplayMatching(videoWindow.getBounds()).bounds;
-      videoWindow.setMaximumSize(displayBounds.width, displayBounds.height);
-      videoWindowFullscreen = true;
-      videoWindow.setKiosk(true);
-      videoWindow.setFullScreen(true);
-      videoWindow.setAlwaysOnTop(true, 'screen-saver');
-      videoWindow.moveTop();
     } else {
-      videoWindowFullscreen = false;
-      videoWindow.setFullScreen(false);
-      videoWindow.setKiosk(false);
-      videoWindow.setAlwaysOnTop(false);
-      if (videoWindowRestoreMaxSize) videoWindow.setMaximumSize(...videoWindowRestoreMaxSize);
-      if (videoWindowRestoreBounds) videoWindow.setBounds(videoWindowRestoreBounds);
-      videoWindowRestoreBounds = null;
-      videoWindowRestoreMaxSize = null;
+      videoWindowFullscreen = fullscreen;
+      window.setFullScreen(fullscreen);
+      if (fullscreen) {
+        window.setBounds(screen.getDisplayMatching(window.getBounds()).bounds);
+        window.setAlwaysOnTop(true, 'screen-saver');
+        window.moveTop();
+      } else window.setAlwaysOnTop(false);
     }
-  } else {
-    videoWindowFullscreen = fullscreen;
-    videoWindow.setFullScreen(fullscreen);
-    if (fullscreen) {
-      videoWindow.setBounds(screen.getDisplayMatching(videoWindow.getBounds()).bounds);
-      videoWindow.setAlwaysOnTop(true, 'screen-saver');
-      videoWindow.moveTop();
-    } else videoWindow.setAlwaysOnTop(false);
+    if (window.isDestroyed()) return false;
+    window.webContents.send('video-fullscreen-changed', videoWindowFullscreen);
+    return videoWindowFullscreen;
+  } finally {
+    geometryBusy.delete(window);
   }
-  if (!videoWindow.isDestroyed()) videoWindow.webContents.send('video-fullscreen-changed', videoWindowFullscreen);
-  return videoWindowFullscreen;
 });
-ipcMain.handle('set-window-fullscreen', (event, fullscreen) => {
+ipcMain.handle('set-window-fullscreen', async (event, fullscreen) => {
   if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || typeof fullscreen !== 'boolean') return false;
   return setMainWindowFullscreen(fullscreen);
 });
@@ -1620,9 +1788,12 @@ ipcMain.handle('set-mini-mode', (event, mini) => {
 });
 ipcMain.on('window-close', event => {
   const window = BrowserWindow.fromWebContents(event.sender);
-  if (window === videoWindow) videoWindow = null;
+  if (!window || window.isDestroyed()) return;
+  // Keep the reference until 'closed' fires so late IPC (resume saves) from the
+  // closing player is still accepted and a quick re-open is queued, not lost.
+  if (window === videoWindow) videoWindowClosing = true;
   if (window === photoWindow) photoWindow = null;
-  window?.close();
+  window.close();
 });
 ipcMain.on('window-minimize', event => BrowserWindow.fromWebContents(event.sender)?.minimize());
 

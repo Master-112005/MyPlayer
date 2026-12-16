@@ -26,6 +26,14 @@ let lastUiSlider = '';
 let lastUiDisabled = null;
 let lastSavedResumePosition = -1;
 let lastAspect = 0;
+let errorTimer;
+let keyboardSeekPending = 0;
+let keyboardSeekTimer;
+let toggleChain = Promise.resolve();
+let ended = false;
+let volumeSaveTimer;
+let recoveryPending = params.get('recovered') === '1';
+const volumeKey = 'mycinema-volume';
 let fullscreen = false;
 let fullscreenChanging = false;
 let playingState = null;
@@ -50,6 +58,16 @@ let subtitleSettings = (() => {
     };
   } catch { return { position: 'bottom', size: '1' }; }
 })();
+
+// A failed promise or stray exception in the player must never take the window
+// down or leave it half-working; log it quietly and keep playing.
+window.addEventListener('unhandledrejection', event => {
+  event.preventDefault();
+  console.warn('MyCinema player:', event.reason);
+});
+window.addEventListener('error', event => {
+  console.warn('MyCinema player:', event.error || event.message);
+});
 
 // The window is shown by the main process only after the first paint, so the
 // opening fade starts on that signal instead of at page load (where it would
@@ -161,8 +179,14 @@ function showKeyboardStatus(message) {
   keyboardStatusTimer = setTimeout(() => status.classList.remove('visible'), 1200);
 }
 function reportError(message) {
-  $('error').textContent = message;
-  $('error').classList.remove('hidden');
+  // Errors that arrive while the player is closing (a destroyed session, a
+  // window that is already gone) are expected shutdown noise, not user-facing.
+  if (closing || /destroyed|disposed|not attached|Unknown player session/i.test(String(message))) return;
+  const banner = $('error');
+  if (banner.textContent !== message || banner.classList.contains('hidden')) banner.textContent = message;
+  banner.classList.remove('hidden');
+  clearTimeout(errorTimer);
+  errorTimer = setTimeout(() => banner.classList.add('hidden'), 8000);
 }
 function applyVolume() {
   if (volumeFrame) return;
@@ -245,6 +269,7 @@ async function openVideo(filePath, title) {
   clearTimeout(resumeTimer);
   pendingResume = null;
   scrubbing = false;
+  ended = false;
   $('resumePrompt').classList.add('hidden');
   $('player').classList.add('video-opening');
   currentFilePath = filePath;
@@ -279,6 +304,15 @@ async function openVideo(filePath, title) {
     });
     if (saved?.position >= 10 && saved.position < (duration || saved.duration) - 10) {
       pendingResume = { filePath, position: saved.position };
+      if (recoveryPending) {
+        // The player window was restarted after a crash: carry on silently from
+        // the last saved position rather than asking the viewer again.
+        recoveryPending = false;
+        await continueFromSavedPosition();
+        if (closing || generation !== openGeneration) return;
+        $('player').classList.remove('video-opening');
+        return;
+      }
       const prompt = $('resumePrompt');
       prompt.textContent = `Continue · ${timeText(saved.position)}`;
       prompt.classList.remove('hidden');
@@ -288,7 +322,10 @@ async function openVideo(filePath, title) {
         prompt.classList.add('hidden');
         try { await video.play(); } catch (error) { reportError(`Could not start this video: ${error.message || error}`); }
       }, 5000);
-    } else await video.play();
+    } else {
+      recoveryPending = false;
+      await video.play();
+    }
     if (closing || generation !== openGeneration) return;
     $('player').classList.remove('video-opening');
   } catch (error) {
@@ -313,8 +350,15 @@ async function continueFromSavedPosition() {
   pendingResume = null;
   $('resumePrompt').classList.add('hidden');
   try {
-    const info = await video.getPlaybackInfo();
-    await video.seek(Math.min(position, Math.max(0, info.duration - 1)));
+    // Right after open the duration can still be 0 while the file loads; wait
+    // briefly for it so the seek is clamped correctly instead of jumping to 0.
+    let info = await video.getPlaybackInfo();
+    for (let attempt = 0; attempt < 15 && !(info.duration > 0) && !closing; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      info = await video.getPlaybackInfo();
+    }
+    const target = info.duration > 0 ? Math.min(position, Math.max(0, info.duration - 1)) : position;
+    await video.seek(target);
     await video.play();
   } catch (error) { reportError(`Could not resume this video: ${error.message || error}`); }
 }
@@ -327,36 +371,64 @@ async function seekToPercentage(percent) {
     if (duration > 0) {
       const position = duration * percent / 100;
       playbackState = { ...playbackState, currentTime: position, duration };
+      ended = false;
       await video.seek(position);
       updateProgress();
       showKeyboardStatus(timeText(position));
     }
   } catch (error) { reportError(`Seek failed: ${error.message || error}`); }
 }
-async function seekForKeyboard(seconds) {
-  try {
-    const { currentTime, duration } = await video.getPlaybackInfo();
-    if (duration <= 0) return;
-    const position = Math.max(0, Math.min(duration, currentTime + seconds));
-    await video.seekRelative(seconds);
-    showKeyboardStatus(timeText(position));
-  } catch (error) { reportError(`Seek failed: ${error.message || error}`); }
+function seekForKeyboard(seconds) {
+  // Holding an arrow key repeats ~30 times a second. Coalesce the repeats into
+  // one seek so the native player is never flooded with queued seek commands.
+  keyboardSeekPending += seconds;
+  clearTimeout(keyboardSeekTimer);
+  keyboardSeekTimer = setTimeout(async () => {
+    const amount = keyboardSeekPending;
+    keyboardSeekPending = 0;
+    if (!amount || closing) return;
+    try {
+      const { currentTime, duration } = await video.getPlaybackInfo();
+      if (duration <= 0) return;
+      const position = Math.max(0, Math.min(duration, currentTime + amount));
+      ended = false;
+      await video.seekRelative(amount);
+      showKeyboardStatus(timeText(position));
+    } catch (error) { reportError(`Seek failed: ${error.message || error}`); }
+  }, 70);
 }
 function setPlaying(playing) {
   if (playingState === playing) return;
+  const wasPlaying = playingState === true;
   playingState = playing;
+  // Persist the position the moment playback pauses so closing the app right
+  // after a pause (or a crash) never loses where the viewer was.
+  if (wasPlaying && !playing && !ended && !closing && !$('player').classList.contains('video-opening')) void saveCurrentPosition();
   $('player').classList.toggle('playing', playing);
   $('toggle').setAttribute('aria-label', playing ? 'Pause' : 'Play');
   $('toggle').title = playing ? 'Pause' : 'Play';
 }
-async function togglePlay() {
-  try {
-    const { paused } = await video.getPlaybackInfo();
-    if (paused) await video.play();
-    else await video.pause();
-    updateProgress();
-    return paused;
-  } catch (error) { reportError(`Playback control failed: ${error.message || error}`); }
+function togglePlay() {
+  // Serialize toggles so rapid key/click presses cannot interleave their
+  // read-then-write round trips and leave the player in the opposite state.
+  const run = toggleChain.then(async () => {
+    try {
+      const { paused, currentTime, duration } = await video.getPlaybackInfo();
+      if (paused) {
+        // keep-open leaves the player parked on the last frame at the end of a
+        // video; pressing play there must start it again.
+        if (ended || (duration > 0 && currentTime >= duration - 0.5)) {
+          await video.seek(0);
+          ended = false;
+        }
+        await video.play();
+      } else await video.pause();
+      updateProgress();
+      return paused;
+    } catch (error) { reportError(`Playback control failed: ${error.message || error}`); }
+  });
+  toggleChain = run.catch(() => {});
+  return run;
 }
 function displayTrackLanguage(language) {
   const code = language?.trim().toLowerCase();
@@ -425,11 +497,17 @@ async function cycleTrack(type, keyboard = false) {
     reportError(`Could not change ${type === 'audio' ? 'audio' : 'subtitle'} track: ${error.message || error}`);
   }
 }
+function persistVolume() {
+  clearTimeout(volumeSaveTimer);
+  volumeSaveTimer = setTimeout(() => {
+    try { localStorage.setItem(volumeKey, String(previousVolumeLevel || volumeLevel || 75)); } catch {}
+  }, 400);
+}
 function setVolume(level) {
-  volumeLevel = Math.max(0, Math.min(volumeLimit, level));
+  volumeLevel = Math.max(0, Math.min(volumeLimit, Number.isFinite(level) ? level : volumeLevel));
   $('volume').value = String(volumeLevel);
   $('volumeValue').textContent = `${volumeLevel}%`;
-  if (volumeLevel > 0) { previousVolumeLevel = volumeLevel; muted = false; }
+  if (volumeLevel > 0) { previousVolumeLevel = volumeLevel; muted = false; persistVolume(); }
   else muted = true;
   const muteButton = $('muteVolume');
   muteButton.setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
@@ -520,10 +598,28 @@ volumeWarning.addEventListener('close', () => {
 });
 volumeSettingsReady = window.player.getCinemaVolumeBoost()
   .then(setVolumeLimit)
-  .catch(() => setVolumeLimit(false));
+  .catch(() => setVolumeLimit(false))
+  .then(() => {
+    // Remember the last volume between videos and sessions.
+    let saved = NaN;
+    try { saved = Number(localStorage.getItem(volumeKey)); } catch {}
+    if (Number.isFinite(saved) && saved > 0) setVolume(Math.round(saved));
+  });
 window.player.onCinemaVolumeBoostChanged(setVolumeLimit);
 
+function handlePlaybackEnded() {
+  if (ended || closing) return;
+  ended = true;
+  setPlaying(false);
+  showControls();
+  // A finished video must not offer "Continue" next time.
+  if (currentFilePath && playbackState.duration > 0) {
+    void window.player.saveVideoResume(currentFilePath, playbackState.duration, playbackState.duration).catch(() => {});
+  }
+}
 video.addEventListener('mpv-state', event => {
+  if (event.detail.status === 'Ended') handlePlaybackEnded();
+  else if (event.detail.status === 'Playing') ended = false;
   setPlaying(event.detail.status === 'Playing');
   if (video.videoWidth && video.videoHeight) {
     const aspect = video.videoWidth / video.videoHeight;
@@ -650,13 +746,13 @@ document.addEventListener('keydown', event => {
   if ((target && target.closest('input,textarea,select,[contenteditable="true"],.setting-select,.setting-options')) || event.metaKey || event.shiftKey || event.ctrlKey && event.altKey) return;
   const key = event.key.toLowerCase();
   let handled = true;
-  if (event.altKey && event.code === 'ArrowLeft') void seekForKeyboard(-60);
-  else if (event.altKey && event.code === 'ArrowRight') void seekForKeyboard(60);
-  else if (event.ctrlKey && event.code === 'ArrowLeft') void seekForKeyboard(-30);
-  else if (event.ctrlKey && event.code === 'ArrowRight') void seekForKeyboard(30);
+  if (event.altKey && event.code === 'ArrowLeft') seekForKeyboard(-60);
+  else if (event.altKey && event.code === 'ArrowRight') seekForKeyboard(60);
+  else if (event.ctrlKey && event.code === 'ArrowLeft') seekForKeyboard(-30);
+  else if (event.ctrlKey && event.code === 'ArrowRight') seekForKeyboard(30);
   else if (event.code === 'Space') void togglePlay().then(playing => { if (playing != null) showKeyboardStatus(playing ? 'Playing' : 'Paused'); });
-  else if (event.code === 'ArrowLeft') void seekForKeyboard(-10);
-  else if (event.code === 'ArrowRight') void seekForKeyboard(10);
+  else if (event.code === 'ArrowLeft') seekForKeyboard(-10);
+  else if (event.code === 'ArrowRight') seekForKeyboard(10);
   else if (event.code === 'ArrowUp') { setVolume(volumeLevel + 5); showKeyboardStatus(`Volume ${volumeLevel}%`); }
   else if (event.code === 'ArrowDown') { setVolume(volumeLevel - 5); showKeyboardStatus(`Volume ${volumeLevel}%`); }
   else if (!event.altKey && !event.ctrlKey && !event.metaKey && /^Digit[0-9]$|^Numpad[0-9]$/.test(event.code)) {

@@ -1,4 +1,5 @@
 ﻿const $ = id => document.getElementById(id);
+window.addEventListener('unhandledrejection', event => { event.preventDefault(); console.warn('MyCinema:', event.reason); });
 const shell = document.querySelector('.window-shell');
 const cinemaView = $('cinemaView');
 const videoGrid = $('videoGrid');
@@ -27,6 +28,10 @@ let activePosterJobs = 0;
 const posterConcurrency = 2;
 const posterKey = (item, large) => (large ? 'L|' : '') + item.path;
 let posterSuspended = false;
+// Files the built-in decoder cannot open (HEVC/AC3 MKVs, odd containers) are
+// remembered so scrolling or searching never retries the same slow failure.
+const posterFailed = new Set();
+let renderToken = 0;
 
 function generatePoster(path, large = false) {
   return new Promise(resolve => {
@@ -87,10 +92,11 @@ function startPosterJobs() {
   while (activePosterJobs < posterConcurrency && posterJobs.length) {
     const { item, image, poster, large } = posterJobs.shift();
     if (!poster.isConnected) continue;
-    activePosterJobs++;
     const cacheKey = posterKey(item, large);
-    generatePoster(item.path, large).then(dataUrl => {
-      if (!dataUrl) return;
+    if (posterFailed.has(cacheKey)) continue;
+    activePosterJobs++;
+    generatePoster(item.path, large).catch(() => null).then(dataUrl => {
+      if (!dataUrl) { posterFailed.add(cacheKey); return; }
       posterCache.delete(cacheKey);
       posterCache.set(cacheKey, dataUrl);
       while (posterCache.size > 64) posterCache.delete(posterCache.keys().next().value);
@@ -110,7 +116,7 @@ const posterObserver = new IntersectionObserver(entries => {
     if (!entry.isIntersecting) continue;
     posterObserver.unobserve(entry.target);
     const target = posterTargets.get(entry.target);
-    if (target && !posterCache.has(posterKey(target.item, target.large))) posterJobs.push(target);
+    if (target && !posterCache.has(posterKey(target.item, target.large)) && !posterFailed.has(posterKey(target.item, target.large))) posterJobs.push(target);
   }
   startPosterJobs();
 }, { root: videoGrid, rootMargin: '160px 0px' });
@@ -130,6 +136,26 @@ const toneOf = item => { let hash = 0; for (const char of item.path) hash = (has
 const playItem = item => window.player.openVideoWindow(item.path, item.title);
 const playIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M7 4.9c0-1.2 1.3-1.95 2.35-1.35l10.2 6.1a1.6 1.6 0 0 1 0 2.7l-10.2 6.1C8.3 19.05 7 18.3 7 17.1V4.9Z"/></svg>';
 const arrowIcon = direction => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${direction < 0 ? 'm14.5 6-6 6 6 6' : 'm9.5 6 6 6-6 6'}"/></svg>`;
+
+// Large libraries (thousands of files) must not build every card in one long
+// task. The first batch is created immediately; the rest follow in idle slices
+// and are abandoned if a newer render starts.
+function appendCardsInChunks(container, items, token, first = 36, chunk = 60) {
+  let index = 0;
+  const step = count => {
+    if (token !== renderToken) return;
+    const fragment = document.createDocumentFragment();
+    const end = Math.min(items.length, index + count);
+    for (; index < end; index++) fragment.append(createVideoCard(items[index], index));
+    container.append(fragment);
+    if (index < items.length) {
+      const next = () => step(chunk);
+      if (window.requestIdleCallback) requestIdleCallback(next, { timeout: 200 });
+      else setTimeout(next, 16);
+    }
+  };
+  step(first);
+}
 
 function createVideoCard(item, index = 0) {
   const card = document.createElement('button');
@@ -193,7 +219,7 @@ function createFilterBar(folderMap, visibleCount) {
   return bar;
 }
 
-function createShelf(folder, items) {
+function createShelf(folder, items, token) {
   const shelf = document.createElement('section');
   shelf.className = 'cx-shelf';
   const head = document.createElement('div');
@@ -236,14 +262,19 @@ function createShelf(folder, items) {
     tools.classList.toggle('no-scroll', rail.scrollWidth <= rail.clientWidth + 2);
   };
   rail.addEventListener('scroll', refresh, { passive: true });
-  items.forEach((item, index) => rail.append(createVideoCard(item, index)));
+  appendCardsInChunks(rail, items, token);
   wrap.append(rail);
   shelf.append(head, wrap);
   requestAnimationFrame(refresh);
+  setTimeout(refresh, 400);
   return shelf;
 }
 
 function renderVideos() {
+  const token = ++renderToken;
+  // Drop work queued for cards that are about to be replaced.
+  posterJobs.length = 0;
+  posterObserver.disconnect();
   const query = $('cinemaSearch').value.trim().toLocaleLowerCase();
   const matches = videos.filter(item => item.title.toLocaleLowerCase().includes(query) || (item.folder || '').toLocaleLowerCase().includes(query));
   videoGrid.replaceChildren();
@@ -267,11 +298,11 @@ function renderVideos() {
       heading.textContent = query ? `Results for “${$('cinemaSearch').value.trim()}”` : folderLabel(activeFolder);
       const grid = document.createElement('div');
       grid.className = 'cx-grid';
-      visible.forEach((item, index) => grid.append(createVideoCard(item, index)));
+      appendCardsInChunks(grid, visible, token);
       section.append(heading, grid);
       videoGrid.append(section);
     } else {
-      for (const [folder, items] of sortedFolders) videoGrid.append(createShelf(folder, items));
+      for (const [folder, items] of sortedFolders) videoGrid.append(createShelf(folder, items, token));
     }
   }
   videoGrid.classList.toggle('hidden', visible.length === 0);
@@ -287,7 +318,9 @@ function renderVideos() {
   }
 }
 
+let scanGeneration = 0;
 async function scanConfiguredFolders() {
+  const generation = ++scanGeneration;
   if (!videoFolders.length) {
     videos = [];
     renderVideos();
@@ -296,12 +329,19 @@ async function scanConfiguredFolders() {
   }
   setStatus(`Scanning ${videoFolders.length} selected folder${videoFolders.length === 1 ? '' : 's'}…`);
   try {
-    const results = await Promise.all(videoFolders.map(folder => window.player.scanVideoFolder(folder).catch(() => [])));
+    // Scan folders one at a time so a huge drive never starves the main process.
+    const results = [];
+    for (const folder of videoFolders) {
+      results.push(await window.player.scanVideoFolder(folder).catch(() => []));
+      // A newer scan (refresh, folder added or removed) supersedes this one.
+      if (generation !== scanGeneration) return;
+    }
+    if (generation !== scanGeneration) return;
     videos = [...new Map(results.flat().map(item => [folderKey(item.path), item])).values()];
     renderVideos();
     setStatus(`${videos.length} videos in ${new Set(videos.map(item => item.folder)).size} folders`);
   } catch (error) {
-    setStatus(`Could not scan selected folders: ${error.message || error}`);
+    if (generation === scanGeneration) setStatus(`Could not scan selected folders: ${error.message || error}`);
   }
 }
 
@@ -348,6 +388,7 @@ async function chooseVideoFolder() {
 }
 
 async function refreshVideoLibrary() {
+  posterFailed.clear();
   await scanConfiguredFolders();
 }
 
@@ -358,7 +399,11 @@ $('defaultVideoButton').addEventListener('click', async () => {
   if (await window.player.openDefaultApps('video')) setStatus('In Windows Settings, choose another app for .mp4 and any other video formats assigned to MyCinema.');
   else setStatus('Windows Default Apps settings could not be opened.');
 });
-$('cinemaSearch').addEventListener('input', renderVideos);
+let searchTimer;
+$('cinemaSearch').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(renderVideos, 160);
+});
 $('cinemaMinimize').addEventListener('click', () => window.player.minimize());
 $('cinemaClose').addEventListener('click', () => window.player.close());
 $('cinemaSettings').addEventListener('click', () => {
