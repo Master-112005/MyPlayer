@@ -25,9 +25,10 @@ const posterTargets = new WeakMap();
 const posterJobs = [];
 let activePosterJobs = 0;
 const posterConcurrency = 2;
+const posterKey = (item, large) => (large ? 'L|' : '') + item.path;
 let posterSuspended = false;
 
-function generatePoster(path) {
+function generatePoster(path, large = false) {
   return new Promise(resolve => {
     const video = document.createElement('video');
     const canvas = document.createElement('canvas');
@@ -47,13 +48,13 @@ function generatePoster(path) {
     const capture = () => {
       if (!video.videoWidth || !video.videoHeight || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
       try {
-        const width = canvas.width = 480;
-        const height = canvas.height = 270;
+        const width = canvas.width = large ? 960 : 480;
+        const height = canvas.height = large ? 540 : 270;
         const scale = Math.max(width / video.videoWidth, height / video.videoHeight);
         const sourceWidth = width / scale;
         const sourceHeight = height / scale;
         context.drawImage(video, (video.videoWidth - sourceWidth) / 2, (video.videoHeight - sourceHeight) / 2, sourceWidth, sourceHeight, 0, 0, width, height);
-        finish(canvas.toDataURL('image/jpeg', 0.78));
+        finish(canvas.toDataURL('image/jpeg', large ? 0.82 : 0.78));
       } catch { finish(null); }
     };
     video.muted = true;
@@ -84,13 +85,14 @@ function startPosterJobs() {
   // they never compete with the cinema player for decode/GPU time.
   if (posterSuspended) return;
   while (activePosterJobs < posterConcurrency && posterJobs.length) {
-    const { item, image, poster } = posterJobs.shift();
+    const { item, image, poster, large } = posterJobs.shift();
     if (!poster.isConnected) continue;
     activePosterJobs++;
-    generatePoster(item.path).then(dataUrl => {
+    const cacheKey = posterKey(item, large);
+    generatePoster(item.path, large).then(dataUrl => {
       if (!dataUrl) return;
-      posterCache.delete(item.path);
-      posterCache.set(item.path, dataUrl);
+      posterCache.delete(cacheKey);
+      posterCache.set(cacheKey, dataUrl);
       while (posterCache.size > 64) posterCache.delete(posterCache.keys().next().value);
       if (poster.isConnected) {
         image.src = dataUrl;
@@ -108,7 +110,7 @@ const posterObserver = new IntersectionObserver(entries => {
     if (!entry.isIntersecting) continue;
     posterObserver.unobserve(entry.target);
     const target = posterTargets.get(entry.target);
-    if (target && !posterCache.has(target.item.path)) posterJobs.push(target);
+    if (target && !posterCache.has(posterKey(target.item, target.large))) posterJobs.push(target);
   }
   startPosterJobs();
 }, { root: videoGrid, rootMargin: '160px 0px' });
@@ -119,7 +121,17 @@ function updateShelfFades(rail, row) {
   rail.classList.toggle('fade-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 2);
 }
 
-function createVideoCard(item, index) {
+// ---- Home screen -----------------------------------------------------------
+let activeFolder = 'all';
+const folderOf = item => item.folder || item.path.slice(0, Math.max(item.path.lastIndexOf('\\'), item.path.lastIndexOf('/')));
+const folderLabel = folder => folder.split(/[\\/]/).filter(Boolean).at(-1) || folder;
+const extensionOf = item => (/\.([a-z0-9]+)$/i.exec(item.filename || item.path) || [])[1]?.toUpperCase() || 'VIDEO';
+const toneOf = item => { let hash = 0; for (const char of item.path) hash = (hash * 31 + char.charCodeAt(0)) >>> 0; return String(hash % 8); };
+const playItem = item => window.player.openVideoWindow(item.path, item.title);
+const playIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M7 4.9c0-1.2 1.3-1.95 2.35-1.35l10.2 6.1a1.6 1.6 0 0 1 0 2.7l-10.2 6.1C8.3 19.05 7 18.3 7 17.1V4.9Z"/></svg>';
+const arrowIcon = direction => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${direction < 0 ? 'm14.5 6-6 6 6 6' : 'm9.5 6 6 6-6 6'}"/></svg>`;
+
+function createVideoCard(item, index = 0) {
   const card = document.createElement('button');
   card.className = 'video-card';
   card.dataset.tone = String(index % 8);
@@ -129,12 +141,12 @@ function createVideoCard(item, index) {
   const thumbnail = document.createElement('img');
   thumbnail.className = 'video-poster-image';
   thumbnail.alt = `Video preview: ${item.title}`;
-  const cachedPoster = posterCache.get(item.path);
+  const cachedPoster = posterCache.get(posterKey(item, false));
   if (cachedPoster) {
     thumbnail.src = cachedPoster;
     poster.classList.add('has-thumbnail');
   } else {
-    posterTargets.set(poster, { item, image: thumbnail, poster });
+    posterTargets.set(poster, { item, image: thumbnail, poster, large: false });
     posterObserver.observe(poster);
   }
   poster.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M5 5.27c0-1.7 1.83-2.79 3.33-1.97l12.36 6.72a2.25 2.25 0 0 1 0 3.96L8.33 20.7A2.25 2.25 0 0 1 5 18.73V5.27Z"/></svg>';
@@ -147,59 +159,131 @@ function createVideoCard(item, index) {
   meta.textContent = item.filename;
   details.append(title, meta);
   card.append(poster, details);
-  card.addEventListener('click', () => window.player.openVideoWindow(item.path, item.title));
+  card.addEventListener('click', () => playItem(item));
   return card;
+}
+
+function createFilterBar(folderMap, visibleCount) {
+  const bar = document.createElement('div');
+  bar.className = 'cx-bar';
+  const chips = document.createElement('div');
+  chips.className = 'cx-chips';
+  chips.setAttribute('role', 'group');
+  chips.setAttribute('aria-label', 'Filter by folder');
+  const addChip = (key, label, count) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'cx-chip';
+    chip.setAttribute('aria-pressed', String(activeFolder === key));
+    const name = document.createElement('span');
+    name.textContent = label;
+    const total = document.createElement('small');
+    total.textContent = String(count);
+    chip.append(name, total);
+    chip.addEventListener('click', () => { activeFolder = key; renderVideos(); videoGrid.scrollTop = 0; });
+    chips.append(chip);
+  };
+  const all = [...folderMap.values()].reduce((sum, items) => sum + items.length, 0);
+  addChip('all', 'All', all);
+  for (const [folder, items] of folderMap) addChip(folder, folderLabel(folder), items.length);
+  const stats = document.createElement('span');
+  stats.className = 'cx-stats';
+  stats.textContent = `${visibleCount} ${visibleCount === 1 ? 'video' : 'videos'} · ${folderMap.size} ${folderMap.size === 1 ? 'folder' : 'folders'}`;
+  bar.append(chips, stats);
+  return bar;
+}
+
+function createShelf(folder, items) {
+  const shelf = document.createElement('section');
+  shelf.className = 'cx-shelf';
+  const head = document.createElement('div');
+  head.className = 'cx-shelf-head';
+  const titles = document.createElement('div');
+  titles.className = 'cx-shelf-title';
+  const name = document.createElement('h2');
+  name.textContent = folderLabel(folder);
+  const location = document.createElement('p');
+  location.textContent = folder;
+  location.title = folder;
+  titles.append(name, location);
+  const tools = document.createElement('div');
+  tools.className = 'cx-shelf-tools';
+  const count = document.createElement('span');
+  count.className = 'cx-count';
+  count.textContent = `${items.length} ${items.length === 1 ? 'video' : 'videos'}`;
+  const wrap = document.createElement('div');
+  wrap.className = 'cx-rail-wrap';
+  const rail = document.createElement('div');
+  rail.className = 'cx-rail';
+  rail.tabIndex = 0;
+  rail.setAttribute('aria-label', `Videos in ${folder}`);
+  const arrows = [-1, 1].map(direction => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'cx-arrow';
+    button.setAttribute('aria-label', direction < 0 ? 'Scroll left' : 'Scroll right');
+    button.innerHTML = arrowIcon(direction);
+    button.addEventListener('click', () => rail.scrollBy({ left: direction * rail.clientWidth * 0.85, behavior: 'smooth' }));
+    return button;
+  });
+  tools.append(count, ...arrows);
+  head.append(titles, tools);
+  const refresh = () => {
+    wrap.classList.toggle('fade-left', rail.scrollLeft > 2);
+    wrap.classList.toggle('fade-right', rail.scrollLeft + rail.clientWidth < rail.scrollWidth - 2);
+    arrows[0].disabled = rail.scrollLeft <= 2;
+    arrows[1].disabled = rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 2;
+    tools.classList.toggle('no-scroll', rail.scrollWidth <= rail.clientWidth + 2);
+  };
+  rail.addEventListener('scroll', refresh, { passive: true });
+  items.forEach((item, index) => rail.append(createVideoCard(item, index)));
+  wrap.append(rail);
+  shelf.append(head, wrap);
+  requestAnimationFrame(refresh);
+  return shelf;
 }
 
 function renderVideos() {
   const query = $('cinemaSearch').value.trim().toLocaleLowerCase();
-  const visible = videos.filter(item => item.title.toLocaleLowerCase().includes(query) || (item.folder || '').toLocaleLowerCase().includes(query));
+  const matches = videos.filter(item => item.title.toLocaleLowerCase().includes(query) || (item.folder || '').toLocaleLowerCase().includes(query));
   videoGrid.replaceChildren();
-  const groups = new Map();
-  for (const item of visible) {
-    const folder = item.folder || item.path.slice(0, Math.max(item.path.lastIndexOf('\\'), item.path.lastIndexOf('/')));
-    if (!groups.has(folder)) groups.set(folder, []);
-    groups.get(folder).push(item);
+  const folderMap = new Map();
+  for (const item of matches) {
+    const folder = folderOf(item);
+    if (!folderMap.has(folder)) folderMap.set(folder, []);
+    folderMap.get(folder).push(item);
   }
-  const sortedGroups = [...groups].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
-  for (const [folder, items] of sortedGroups) {
-    const shelf = document.createElement('section');
-    shelf.className = 'video-shelf';
-    const heading = document.createElement('div');
-    heading.className = 'video-shelf-heading';
-    const copy = document.createElement('div');
-    copy.className = 'video-shelf-copy';
-    const folderName = document.createElement('h2');
-    folderName.textContent = folder.split(/[\\/]/).filter(Boolean).at(-1) || folder;
-    const location = document.createElement('p');
-    location.textContent = folder;
-    location.title = folder;
-    copy.append(folderName, location);
-    const count = document.createElement('span');
-    count.className = 'video-shelf-count';
-    count.textContent = `${items.length} ${items.length === 1 ? 'VIDEO' : 'VIDEOS'}`;
-    heading.append(copy, count);
-    const rail = document.createElement('div');
-    rail.className = 'video-shelf-rail';
-    const row = document.createElement('div');
-    row.className = 'video-shelf-row';
-    row.setAttribute('aria-label', `Videos in ${folder}`);
-    row.tabIndex = 0;
-    row.addEventListener('scroll', () => updateShelfFades(rail, row), { passive: true });
-    items.forEach((item, index) => row.append(createVideoCard(item, index)));
-    rail.append(row);
-    shelf.append(heading, rail);
-    videoGrid.append(shelf);
-    requestAnimationFrame(() => updateShelfFades(rail, row));
+  const sortedFolders = new Map([...folderMap].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })));
+  if (activeFolder !== 'all' && !sortedFolders.has(activeFolder)) activeFolder = 'all';
+  const visible = activeFolder === 'all' ? matches : sortedFolders.get(activeFolder);
+  const browsing = Boolean(query) || activeFolder !== 'all';
+  if (visible.length) {
+    if (sortedFolders.size > 1 || query) videoGrid.append(createFilterBar(sortedFolders, visible.length));
+    if (browsing) {
+      const section = document.createElement('section');
+      section.className = 'cx-results';
+      const heading = document.createElement('h2');
+      heading.className = 'cx-results-title';
+      heading.textContent = query ? `Results for “${$('cinemaSearch').value.trim()}”` : folderLabel(activeFolder);
+      const grid = document.createElement('div');
+      grid.className = 'cx-grid';
+      visible.forEach((item, index) => grid.append(createVideoCard(item, index)));
+      section.append(heading, grid);
+      videoGrid.append(section);
+    } else {
+      for (const [folder, items] of sortedFolders) videoGrid.append(createShelf(folder, items));
+    }
   }
   videoGrid.classList.toggle('hidden', visible.length === 0);
   $('cinemaEmpty').classList.toggle('hidden', videos.length > 0 && visible.length > 0);
+  const emptyAction = $('cinemaEmptyAdd');
+  if (emptyAction) emptyAction.hidden = videos.length > 0;
   if (videos.length > 0 && visible.length === 0) {
     $('cinemaEmpty').querySelector('strong').textContent = 'No videos match your search';
     $('cinemaEmpty').querySelector('small').textContent = 'Try a different title.';
   } else {
     $('cinemaEmpty').querySelector('strong').textContent = videos.length ? 'No videos found' : 'Your movie library starts here';
-    $('cinemaEmpty').querySelector('small').textContent = videos.length ? 'Choose another folder or check its video files.' : 'Add video folders in Settings to build your library.';
+    $('cinemaEmpty').querySelector('small').textContent = videos.length ? 'Choose another folder or check its video files.' : 'Add a folder with your videos and MyCinema will build the library for you.';
   }
 }
 
@@ -268,6 +352,7 @@ async function refreshVideoLibrary() {
 }
 
 $('videoFolderButton').addEventListener('click', chooseVideoFolder);
+$('cinemaEmptyAdd')?.addEventListener('click', chooseVideoFolder);
 $('refreshVideoLibrary').addEventListener('click', refreshVideoLibrary);
 $('defaultVideoButton').addEventListener('click', async () => {
   if (await window.player.openDefaultApps('video')) setStatus('In Windows Settings, choose another app for .mp4 and any other video formats assigned to MyCinema.');
