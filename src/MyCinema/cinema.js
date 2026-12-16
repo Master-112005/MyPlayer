@@ -2,7 +2,6 @@
 const shell = document.querySelector('.window-shell');
 const cinemaView = $('cinemaView');
 const videoGrid = $('videoGrid');
-const cinemaNotes = $('cinemaNotes');
 const cinemaSettingsPanel = $('cinemaSettingsPanel');
 let videos = [];
 let videoFolders = [];
@@ -113,28 +112,6 @@ const posterObserver = new IntersectionObserver(entries => {
   }
   startPosterJobs();
 }, { root: videoGrid, rootMargin: '160px 0px' });
-
-function populateCinemaNotes() {
-  const icons = [
-    '<svg viewBox="0 0 48 48"><path d="M11 22h26l-3 20H14l-3-20Z"/><path d="M12 22c0-4 4-5 6-2 0-5 7-6 9-1 2-4 8-3 9 3"/><path d="M17 27v9m7-9v9m7-9v9"/></svg>',
-    '<svg viewBox="0 0 48 48"><path d="M7 14h34v23H7z"/><path d="m7 20 8-6 8 6 8-6 10 6"/><path d="M15 29h8m5 0h5"/></svg>',
-    '<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="17"/><path d="m20 16 13 8-13 8V16Z"/></svg>',
-    '<svg viewBox="0 0 48 48"><path d="m8 18 30-8 3 10-30 8zM10 27h29v15H10z"/><path d="m17 16 6 8m5-11 6 8"/></svg>',
-    '<svg viewBox="0 0 48 48"><rect x="8" y="10" width="32" height="28" rx="4"/><path d="M8 18h32M16 10v8m8-8v8m8-8v8M16 28h3m5 0h3m5 0h2"/></svg>',
-    '<svg viewBox="0 0 48 48"><path d="m24 7 5.1 10.3 11.4 1.7-8.3 8.1 2 11.4L24 33.1l-10.2 5.4 2-11.4-8.3-8.1 11.4-1.7L24 7Z"/></svg>'
-  ];
-  for (let index = 0; index < 72; index++) {
-    const node = document.createElement('span');
-    node.className = 'cinema-note';
-    node.innerHTML = icons[Math.floor(Math.random() * icons.length)];
-    node.style.left = `${Math.random() * 96}%`;
-    node.style.top = `${Math.random() * 94}%`;
-    node.style.setProperty('--node-size', `${22 + Math.random() * 28}px`);
-    node.style.setProperty('--node-duration', `${8 + Math.random() * 6}s`);
-    node.style.animationDelay = `${-Math.random() * 12}s`;
-    cinemaNotes.append(node);
-  }
-}
 
 function setStatus(message) { $('cinemaStatus').textContent = message; }
 function updateShelfFades(rail, row) {
@@ -389,7 +366,6 @@ document.addEventListener('keydown', event => {
   }
   if (cinemaFullscreen) void toggleCinemaFullscreen(false);
 });
-populateCinemaNotes();
 window.addEventListener('blur', () => {
   cinemaView.classList.add('cinema-idle');
   posterSuspended = true;

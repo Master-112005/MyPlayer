@@ -4580,9 +4580,9 @@ html[data-app-mode="cinema"] .startup-splash {
   height: 0;
 }
 .window-shell.mini-mode {
-  border-color: rgba(255,255,255,calc(.52 + var(--mini-edge-energy,0)*.34));
+  border-color: transparent;
   box-shadow: none;
-  transition: border-color .12s linear,box-shadow .12s linear,border-radius .25s,background .25s;
+  transition: border-radius .25s,background .25s;
 }
 .settings-chevron {
   font-size: 17px;
@@ -4614,10 +4614,12 @@ html[data-app-mode="cinema"] .startup-splash {
 
 }
 .window-shell.mini-mode {
-  border-color: var(--ui-line-28);
+  border-color: transparent;
   box-shadow: none;
 }
 .window-shell.mini-mode::after {
+  content: none!important;
+  display: none!important;
   position: absolute;
   z-index: 20;
   inset: 0;
@@ -5507,7 +5509,7 @@ input[type=range]:focus::-webkit-slider-thumb {
   left: 0;
   top: 50%;
   width: 100%;
-  height: 34px;
+  height: 38px;
   transform: translateY(-50%);
   overflow: visible;
   filter: drop-shadow(0 0 5px var(--ui-shadow-46));
@@ -8522,4 +8524,26 @@ html[data-theme="light"] .startup-mark [stroke="#fff"] {
 }
 html[data-theme="light"] .startup-mark [fill="#111"] {
   fill: #fff;
+}
+
+/* MyMusic: no white outline around the full player or the mini player */
+html[data-app-mode="music"] .window-shell,
+html[data-app-mode="music"] .window-shell.mini-mode,
+html[data-app-mode="music"] .window-shell.app-fullscreen {
+  border-color: transparent;
+  box-shadow: none;
+  outline: 0;
+}
+html[data-app-mode="music"] .window-shell::before {
+  box-shadow: none;
+}
+html[data-app-mode="music"] .window-shell.mini-mode::after {
+  content: none;
+  display: none;
+}
+
+/* Home screens: no floating decorative notes/icons */
+.home-notes,
+.cinema-notes {
+  display: none!important;
 }

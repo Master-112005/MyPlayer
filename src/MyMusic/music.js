@@ -116,6 +116,13 @@ let edgeFlowAngle = 0;
 let lastEdgeStyleTime = 0;
 let previousBass = 0;
 let previousVisualizerTime = 0;
+// Spectrum bars: smoothed heights, falling peak caps and an adaptive gain so
+// quiet and loud tracks both fill the waveform.
+let barValues = new Float32Array(0), barPeaks = new Float32Array(0), barHold = new Float32Array(0);
+let barTargets = new Float32Array(0), barEdges = null, barEdgeKey = '';
+let adaptivePeak = 0.5;
+let bandPeaks = new Float32Array(0);
+let visualizerFade = 0;
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 updatePlaybackOptions();
 ui.sortBy.value = sortMode;
@@ -365,6 +372,124 @@ function visualizerColor(alpha) {
   const lightness = Math.round(Math.min(high, Math.max(low, visualizerTint.lightness)) * 100);
   return `hsla(${Math.round(visualizerTint.hue)}, ${saturation}%, ${lightness}%, ${alpha})`;
 }
+// Log-spaced band edges (in FFT bins) so bass, mids and treble each get a fair
+// share of the bars instead of the bass taking most of them.
+function visualizerBandEdges(bars) {
+  const sampleRate = visualizerContext ? visualizerContext.sampleRate : 44100;
+  const binHz = sampleRate / analyser.fftSize;
+  const key = `${bars}|${sampleRate}|${analyser.fftSize}`;
+  if (barEdges && barEdgeKey === key) return barEdges;
+  const low = 45, high = Math.min(15000, sampleRate / 2 - binHz * 2);
+  barEdges = new Float32Array(bars + 1);
+  for (let i = 0; i <= bars; i++) barEdges[i] = (low * Math.pow(high / low, i / bars)) / binHz;
+  barEdgeKey = key;
+  return barEdges;
+}
+function visualizerBandLevel(levels, from, to, position) {
+  // Narrow low bands fall between bins, so interpolate instead of repeating one bin.
+  if (to - from < 1) {
+    const centre = (from + to) / 2, base = Math.floor(centre), frac = centre - base;
+    return ((levels[base] || 0) * (1 - frac) + (levels[base + 1] || 0) * frac) / 255;
+  }
+  const start = Math.max(0, Math.floor(from)), end = Math.min(levels.length - 1, Math.ceil(to));
+  let sum = 0, peak = 0, count = 0;
+  for (let bin = start; bin <= end; bin++) { sum += levels[bin]; peak = Math.max(peak, levels[bin]); count++; }
+  // Bass follows the average; treble leans on peaks, because hats and cymbals
+  // are short bursts that an average would flatten.
+  const peakShare = 0.35 + 0.4 * position;
+  return (sum / Math.max(1, count) * (1 - peakShare) + peak * peakShare) / 255;
+}
+function updateVisualizerBars(levels, delta, active) {
+  const bars = barValues.length;
+  if (bandPeaks.length !== bars) bandPeaks = new Float32Array(bars).fill(0.3);
+  if (active) {
+    const edges = visualizerBandEdges(bars);
+    let framePeak = 0;
+    for (let i = 0; i < bars; i++) {
+      const position = i / (bars - 1);
+      let v = visualizerBandLevel(levels, edges[i], edges[i + 1], position);
+      // Treble sits far below the bass in real music, so its noise floor is lower.
+      const floor = 0.12 - 0.07 * position;
+      v = Math.max(0, (v - floor) / (1 - floor));
+      barTargets[i] = v;
+      framePeak = Math.max(framePeak, v * (0.85 + 0.55 * position));
+    }
+    // Neighbour blend keeps the shape flowing rather than jagged.
+    for (let i = 0; i < bars; i++) {
+      const before = barTargets[Math.max(0, i - 1)], after = barTargets[Math.min(bars - 1, i + 1)];
+      barTargets[i] = barTargets[i] * 0.6 + before * 0.2 + after * 0.2;
+    }
+    adaptivePeak = Math.max(0.45, framePeak, adaptivePeak - delta * 0.12);
+  }
+  const globalGain = active ? 0.95 / adaptivePeak : 0;
+  const attackRate = reduceMotion ? 12 : 34, releaseBase = reduceMotion ? 6 : active ? 9 : 5;
+  for (let i = 0; i < bars; i++) {
+    const position = i / (bars - 1);
+    let target = 0;
+    if (active) {
+      const raw = barTargets[i];
+      // Each band also tracks its own recent peak: the bass keeps the shared gain
+      // it always had, while towards the right every bar scales to its own range
+      // so the treble fills the height instead of idling near the bottom.
+      bandPeaks[i] = Math.max(raw, bandPeaks[i] - delta * 0.25, 0.2);
+      const shared = raw * (0.85 + 0.55 * position) * globalGain;
+      const own = raw / bandPeaks[i];
+      const mix = Math.pow(position, 0.8) * 0.9;
+      target = Math.min(1, Math.pow(Math.min(1, shared * (1 - mix) + own * mix), 1.2));
+    }
+    // The right side is made of short bursts, so it also lets go a little quicker.
+    const attack = 1 - Math.exp(-delta * attackRate);
+    const release = 1 - Math.exp(-delta * releaseBase * (1 + 0.8 * position));
+    barValues[i] += (target - barValues[i]) * (target > barValues[i] ? attack : release);
+    if (barValues[i] >= barPeaks[i]) { barPeaks[i] = barValues[i]; barHold[i] = 0.28; }
+    else if (barHold[i] > 0) barHold[i] -= delta;
+    else barPeaks[i] = Math.max(barValues[i], barPeaks[i] - delta * 0.85);
+  }
+}
+// The bars start in the middle (bass) and spread outwards to both sides
+// (treble), so the left and right halves are mirror images. barValues holds one
+// half: index 0 is the centre, the last index is the outer edge.
+function paintVisualizerBars(context, width, height, beat) {
+  const half = barValues.length, total = half * 2, gap = 2.5;
+  const barWidth = Math.max(2, (width - gap * (total - 1)) / total);
+  const maxHeight = height * 0.94, centreY = height / 2, centreX = width / 2;
+  const gradient = context.createLinearGradient(0, centreY - maxHeight / 2, 0, centreY + maxHeight / 2);
+  gradient.addColorStop(0, visualizerColor(.9));
+  gradient.addColorStop(.5, visualizerColor(1));
+  gradient.addColorStop(1, visualizerColor(.9));
+  context.fillStyle = gradient;
+  const rightX = k => centreX + gap / 2 + k * (barWidth + gap);
+  const leftX = k => centreX - gap / 2 - barWidth - k * (barWidth + gap);
+  for (let k = 0; k < half; k++) {
+    const value = barValues[k];
+    const barHeight = Math.max(3, value * maxHeight);
+    const y = centreY - barHeight / 2;
+    // Louder bars burn brighter; the bass beat lifts everything a touch.
+    context.globalAlpha = Math.min(1, 0.5 + value * 0.5 + beat * 0.12);
+    context.beginPath(); context.roundRect(rightX(k), y, barWidth, barHeight, barWidth / 2); context.fill();
+    context.beginPath(); context.roundRect(leftX(k), y, barWidth, barHeight, barWidth / 2); context.fill();
+  }
+  if (!reduceMotion) {
+    context.globalAlpha = 0.75;
+    for (let k = 0; k < half; k++) {
+      const lift = Math.max(3, barPeaks[k] * maxHeight) / 2 + 3.5;
+      if (barPeaks[k] - barValues[k] < 0.03 || lift > height / 2) continue;
+      for (const x of [rightX(k), leftX(k)]) {
+        context.beginPath(); context.roundRect(x, centreY - lift - 1, barWidth, 2, 1); context.fill();
+        context.beginPath(); context.roundRect(x, centreY + lift - 1, barWidth, 2, 1); context.fill();
+      }
+    }
+  }
+  context.globalAlpha = 1;
+}
+function prepareVisualizerBars(width) {
+  // Same overall density as before, but each side only needs half the bars.
+  const half = Math.max(14, Math.min(40, Math.floor(width / 13)));
+  if (barValues.length !== half) {
+    barValues = new Float32Array(half); barPeaks = new Float32Array(half); barHold = new Float32Array(half);
+    barTargets = new Float32Array(half); barEdges = null;
+  }
+}
 function drawVisualizer() {
   const canvas = ui.visualizer;
   const shell = document.querySelector('.window-shell');
@@ -382,7 +507,9 @@ function drawVisualizer() {
   const context = canvas.getContext('2d');
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   const width = bounds.width, height = bounds.height, levels = new Uint8Array(analyser.frequencyBinCount);
+  prepareVisualizerBars(width);
   cancelAnimationFrame(visualizerFrame);
+  visualizerFade++;
   const draw = timestamp => {
     visualizerFrame = requestAnimationFrame(draw);
     context.clearRect(0, 0, width, height);
@@ -398,12 +525,14 @@ function drawVisualizer() {
     for (const level of levels) total += level * level;
     const target = Math.min(1, Math.sqrt(total / levels.length) / 90);
     edgeEnergy += (target - edgeEnergy) * (target > edgeEnergy ? 0.32 : 0.12);
+    // Bass is everything below roughly 250 Hz, whatever the FFT size.
+    const binHz = (visualizerContext ? visualizerContext.sampleRate : 44100) / analyser.fftSize;
+    const bassBins = Math.max(2, Math.min(levels.length, Math.round(250 / binHz)));
     let bassTotal = 0;
-    const bassBins = Math.min(6, levels.length);
-    for (let i = 0; i < bassBins; i++) bassTotal += levels[i] * levels[i];
-    const bass = Math.sqrt(bassTotal / bassBins) / 255;
+    for (let i = 1; i < bassBins; i++) bassTotal += levels[i] * levels[i];
+    const bass = Math.sqrt(bassTotal / Math.max(1, bassBins - 1)) / 255;
     const bassRise = bass - previousBass;
-    if (bass > 0.09 && bassRise > 0.018) edgeBeat = Math.min(1, edgeBeat + Math.min(0.5, bassRise * 4 + 0.12));
+    if (bass > 0.3 && bassRise > 0.03) edgeBeat = Math.min(1, edgeBeat + Math.min(0.5, bassRise * 3 + 0.12));
     else edgeBeat *= 0.9;
     previousBass = bass;
     const motionEnergy = Math.min(1, edgeEnergy * 0.7 + edgeBeat * 0.75);
@@ -418,33 +547,8 @@ function drawVisualizer() {
         if (!reduceMotion) shell.style.setProperty('--mini-flow-angle', `${edgeFlowAngle.toFixed(1)}deg`);
       }
     }
-    const bars = 34, gap = 2, barWidth = (width - gap * (bars - 1)) / bars;
-    const waveform = context.createLinearGradient(0, height * .2, 0, height * .8);
-    waveform.addColorStop(0, visualizerColor(.85));
-    waveform.addColorStop(.5, visualizerColor(1));
-    waveform.addColorStop(1, visualizerColor(.85));
-    context.fillStyle = waveform;
-    // Bars stop at 16 kHz: most encoders cut everything above that, which
-    // would otherwise spend the last stretch of the waveform on silence.
-    const sampleRate = visualizerContext ? visualizerContext.sampleRate : 44100;
-    const topBin = Math.max(8, Math.round(levels.length * Math.min(1, 16000 / (sampleRate / 2))));
-    for (let i = 0; i < bars; i++) {
-      // Music carries far more energy in the bass, so a flat frequency lookup
-      // leaves the right half of the waveform almost still. Compress the quiet
-      // bins and tilt the gain toward the treble so the whole bar reacts.
-      const start = Math.floor(i * topBin / bars);
-      const end = Math.max(start + 1, Math.floor((i + 1) * topBin / bars));
-      let peak = 0;
-      for (let bin = start; bin < end; bin++) peak = Math.max(peak, levels[bin]);
-      const raw = Math.max(0, peak - 6) / 249;
-      const tilt = 0.9 + 1.3 * (i / (bars - 1));
-      const value = Math.min(1, Math.pow(raw, 0.78) * tilt);
-      const barHeight = Math.max(3, value * height * .88);
-      const x = i * (barWidth + gap), y = (height - barHeight) / 2;
-      context.beginPath();
-      context.roundRect(x, y, barWidth, barHeight, barWidth / 2);
-      context.fill();
-    }
+    updateVisualizerBars(levels, delta, true);
+    paintVisualizerBars(context, width, height, edgeBeat);
   };
   draw(performance.now());
 }
@@ -452,22 +556,44 @@ function startVisualizer() {
   try {
     if (!analyser) {
       visualizerContext = new AudioContext();
-      analyser = visualizerContext.createAnalyser(); analyser.fftSize = 128;
+      // 2048 points give real bass detail; the bars do their own smoothing, so
+      // the analyser only needs a light touch.
+      analyser = visualizerContext.createAnalyser();
+      analyser.fftSize = 2048;
+      analyser.smoothingTimeConstant = 0.55;
+      analyser.minDecibels = -100; analyser.maxDecibels = -25;
       visualizerContext.createMediaElementSource(audio).connect(analyser);
       analyser.connect(visualizerContext.destination);
     }
     visualizerContext.resume().then(drawVisualizer).catch(() => {});
   } catch {}
 }
+// On pause the bars settle down instead of vanishing, then the canvas clears.
 function stopVisualizer() {
   cancelAnimationFrame(visualizerFrame); visualizerFrame = 0;
   const canvas = ui.visualizer, context = canvas.getContext('2d');
-  context.setTransform(1, 0, 0, 1, 0, 0); context.clearRect(0, 0, canvas.width, canvas.height);
   edgeEnergy = 0;
   edgeBeat = 0; previousBass = 0; previousVisualizerTime = 0;
   lastEdgeStyleTime = 0;
   document.querySelector('.window-shell').style.setProperty('--mini-edge-energy', '0');
   document.querySelector('.window-shell').style.setProperty('--mini-edge-wobble', '0');
+  const token = ++visualizerFade;
+  const bounds = canvas.getBoundingClientRect();
+  const clear = () => { context.setTransform(1, 0, 0, 1, 0, 0); context.clearRect(0, 0, canvas.width, canvas.height); };
+  if (!barValues.length || bounds.width < 1 || bounds.height < 1 || reduceMotion) { barValues.fill(0); barPeaks.fill(0); clear(); return; }
+  const ratio = window.devicePixelRatio || 1;
+  let last = performance.now();
+  const settle = now => {
+    if (token !== visualizerFade) return;
+    const delta = Math.min(0.05, (now - last) / 1000); last = now;
+    updateVisualizerBars(null, delta, false);
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, bounds.width, bounds.height);
+    paintVisualizerBars(context, bounds.width, bounds.height, 0);
+    if (barValues.some((value, i) => value > 0.02 || barPeaks[i] > 0.02)) requestAnimationFrame(settle);
+    else { barValues.fill(0); barPeaks.fill(0); clear(); }
+  };
+  requestAnimationFrame(settle);
 }
 function setTrackCount() {
   const playlist = playbackSource?.type === 'playlist' ? playlists.find(item => item.id === playbackSource.id) : null;
@@ -780,18 +906,6 @@ function removeTrackFromPlaylist(path) {
     syncPlaybackQueueFromPlaylist(playlist);
   }
   savePlaylists(); updatePlaybackHeader(); renderPlaylists(); renderQueue(); showToast(`Removed from ${playlist.name}`);
-}
-function populateMusicNotes() {
-  const glyphs = ['♫', '♪', '♬', '♩'];
-  for (let i = 0; i < 72; i++) {
-    const note = document.createElement('span');
-    note.textContent = glyphs[i % glyphs.length];
-    note.style.left = `${(i * 37 + 3) % 98}%`;
-    note.style.top = `${(i * 61 + 5) % 96}%`;
-    note.style.fontSize = `${20 + (i * 17) % 32}px`;
-    note.style.animationDelay = `-${(i * 7) % 80 / 10}s`;
-    ui.homeNotes.append(note);
-  }
 }
 function orderKey() { return 'music-order:' + folder; }
 function restoreTrackOrder() {
@@ -2412,7 +2526,7 @@ if (startupAudioPath) {
     }
   }).catch(() => showToast('Your saved music folder is unavailable'));
 }
-populateMusicNotes(); renderPlaylists(); showHome(); updateNowPlaying();
+renderPlaylists(); showHome(); updateNowPlaying();
 void window.player.getMiniMode().then(isMini => {
   miniMode = Boolean(isMini);
   const shell = document.querySelector('.window-shell');
