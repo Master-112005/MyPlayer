@@ -777,7 +777,97 @@ html.app-fullscreen,html.app-fullscreen body{background-color:#0b0c0e;border-rad
 /* Background theme switch: the white theme inverts the monochrome glass UI
    while photos, thumbnails and artwork are inverted back to their true colors. */
 html[data-theme="light"]{filter:invert(1)}
-html[data-theme="light"] img,html[data-theme="light"] .has-art,html[data-theme="light"] .has-cover,html[data-theme="light"] dialog{filter:invert(1)}
+html[data-theme="light"] img,
+html[data-theme="light"] .has-art,
+html[data-theme="light"] .has-cover,
+html[data-theme="light"] dialog{filter:invert(1)}
+
+/* Accent controls: the root inversion would complement their hues (pink -> mint,
+   blue -> orange, red -> teal), so these elements cancel the inversion and use an
+   explicit light palette that keeps their symbols' real colors in both themes. */
+html[data-theme="light"] .favorite-button.active,
+html[data-theme="light"] .favorite-button.active:hover,
+html[data-theme="light"] .queue-favorite.active,
+html[data-theme="light"] .queue-play,
+html[data-theme="light"] .queue-swipe-hint.next,
+html[data-theme="light"] .queue-swipe-hint.remove,
+html[data-theme="light"] .playlist-menu-actions .playlist-menu-delete,
+html[data-theme="light"] .playlist-menu-actions .playlist-menu-delete:hover,
+html[data-theme="light"] .settings-switch span,
+html[data-theme="light"] .photo-chip.favorites-chip.active,
+html[data-theme="light"] .photos-select-toggle.active,
+html[data-theme="light"] .photos-select-toggle.active:hover,
+html[data-theme="light"] .photo-delete-action,
+html[data-theme="light"] .photo-delete-action:hover,
+html[data-theme="light"] .photo-folder-item button:hover,
+html[data-theme="light"] .photos-progress-track span,
+html[data-theme="light"] .photos-conflict-mark,
+html[data-theme="light"] .photos-modal-button.primary,
+html[data-theme="light"] .photos-modal-button.primary:hover,
+html[data-theme="light"] .photos-modal-button.ghost,
+html[data-theme="light"] .photos-modal-button.ghost:hover{filter:invert(1)}
+html[data-theme="light"] .favorite-button.active{color:#c2185b;background:rgba(194,24,91,.1);border-color:rgba(194,24,91,.34)}
+html[data-theme="light"] .favorite-button.active:hover{color:#ad1457;background:rgba(194,24,91,.16);border-color:rgba(194,24,91,.46)}
+html[data-theme="light"] .queue-favorite.active{color:#c2185b;background:rgba(194,24,91,.1);border-color:rgba(194,24,91,.32)}
+html[data-theme="light"] .queue-swipe-hint.next{background:linear-gradient(90deg,#1f6ff0 0%,rgba(31,111,240,.9) 42%,rgba(31,111,240,0) 96%);color:#fff}
+html[data-theme="light"] .queue-swipe-hint.remove{background:linear-gradient(270deg,#e0473f 0%,rgba(224,71,63,.9) 42%,rgba(224,71,63,0) 96%);color:#fff}
+html[data-theme="light"] .playlist-menu-actions .playlist-menu-delete{color:#b3261e;border-color:rgba(179,38,30,.34);background:rgba(214,74,64,.1)}
+html[data-theme="light"] .playlist-menu-actions .playlist-menu-delete:hover{color:#8c1d18;border-color:rgba(179,38,30,.5);background:rgba(214,74,64,.2)}
+html[data-theme="light"] .photo-chip.favorites-chip.active{color:#a3214f;border-color:rgba(214,51,108,.44);background:linear-gradient(145deg,rgba(255,107,149,.2),rgba(255,107,149,.08));box-shadow:0 0 10px rgba(255,107,149,.14),inset 0 1px 0 rgba(255,255,255,.6)}
+html[data-theme="light"] .photo-chip.favorites-chip.active svg{fill:#d6336c;stroke:#d6336c;color:#d6336c}
+html[data-theme="light"] .photo-chip.favorites-chip.active em{color:rgba(163,33,79,.82)}
+html[data-theme="light"] .photos-select-toggle.active{color:#0066cc;border-color:rgba(10,132,255,.5);background:linear-gradient(145deg,rgba(10,132,255,.2),rgba(10,132,255,.08));box-shadow:0 0 12px rgba(10,132,255,.14),inset 0 1px 0 rgba(255,255,255,.6)}
+html[data-theme="light"] .photos-select-toggle.active:hover{color:#0059b3;border-color:rgba(10,132,255,.62);background:linear-gradient(145deg,rgba(10,132,255,.26),rgba(10,132,255,.12))}
+html[data-theme="light"] .photo-delete-action{color:#b3261e;border-color:rgba(179,38,30,.3);background:linear-gradient(145deg,rgba(214,74,64,.14),rgba(214,74,64,.06))}
+html[data-theme="light"] .photo-delete-action:hover{color:#8c1d18;border-color:rgba(179,38,30,.5);background:rgba(214,74,64,.24)}
+html[data-theme="light"] .photo-folder-item button:hover{color:#8c1d18;border-color:rgba(179,38,30,.4);background:rgba(214,74,64,.16)}
+html[data-theme="light"] .photos-progress-track span{background:linear-gradient(90deg,#0a84ff,#4aa3ff);box-shadow:0 0 10px rgba(10,132,255,.35)}
+html[data-theme="light"] .photos-conflict-mark{border-color:rgba(180,83,9,.38);background:rgba(255,168,64,.18);color:#b45309}
+html[data-theme="light"] .photos-modal-button.primary{color:#0056b3;border-color:rgba(10,132,255,.5);background:linear-gradient(145deg,rgba(10,132,255,.2),rgba(10,132,255,.09));box-shadow:0 0 12px rgba(10,132,255,.14),inset 0 1px 0 rgba(255,255,255,.55)}
+html[data-theme="light"] .photos-modal-button.primary:hover{color:#004a9e;background:linear-gradient(145deg,rgba(10,132,255,.28),rgba(10,132,255,.14))}
+html[data-theme="light"] .photos-modal-button.ghost{color:#9a5b13}
+html[data-theme="light"] .photos-modal-button.ghost:hover{color:#7a4308;border-color:rgba(180,83,9,.42);background:rgba(255,168,64,.16)}
+
+/* Media overlays: artwork and cover tiles keep their true colors, so controls that
+   float on top of them stay dark glass with white/pink symbols in both themes. */
+html[data-theme="light"] .artwork-wrap>.mode-toggle,
+html[data-theme="light"] .photo-fav-toggle,
+html[data-theme="light"] .photo-badge,
+html[data-theme="light"] .photo-select-check,
+html[data-theme="light"] .cover-swatch{filter:invert(1)}
+html[data-theme="light"] .artwork-wrap>.mode-toggle{color:#fff;border-color:rgba(255,255,255,.32);background:rgba(18,18,20,.46);box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 4px 14px rgba(0,0,0,.28)}
+html[data-theme="light"] .artwork-wrap>.mode-toggle:hover{background:rgba(18,18,20,.64)}
+html[data-theme="light"] .cover-swatch:hover{border-color:rgba(17,17,17,.5)}
+html[data-theme="light"] .cover-swatch[aria-pressed="true"]{border-color:#1d1d1f;box-shadow:0 0 0 2px rgba(29,29,31,.55),0 4px 12px rgba(0,0,0,.22)}
+html[data-theme="light"] .photo-card.last-viewed::after{filter:invert(1)}
+html[data-theme="light"] .home-card.playlist-card:has(.playlist-cover){filter:invert(1);border-color:rgba(0,0,0,.14)}
+html[data-theme="light"] .home-card.playlist-card:has(.playlist-cover):hover{border-color:rgba(0,0,0,.26)}
+
+/* Blue "up next" indicators need inverse-authored colors so they stay blue after
+   the root inversion; their text still inverts normally with the page. */
+html[data-theme="light"] .queue-item.queued-next{background:linear-gradient(145deg,rgba(245,123,0,.16),rgba(245,123,0,.07));border-color:rgba(245,123,0,.5);box-shadow:inset 0 1px 0 rgba(0,0,0,.2),0 0 16px rgba(245,123,0,.18)}
+html[data-theme="light"] .mini-queue-item.queued-next .mini-queue-state{color:#ff9933}
+html[data-theme="light"] .mini-mode .mini-queue-button.has-up-next::after{background:#f57b00;box-shadow:0 0 5px rgba(245,123,0,.8)}
+html[data-theme="light"] .photo-cell.is-selected .photo-card{border-color:rgba(245,123,0,.9);box-shadow:0 0 0 2px rgba(245,123,0,.5),0 12px 28px rgba(0,0,0,.3)}
+
+/* Warning symbol inside the volume/format dialog. */
+html[data-theme="light"] .cinema-warning-icon{filter:invert(1)}
+html[data-theme="light"] .cinema-warning-icon path:first-child{fill:rgba(255,196,61,.26);stroke:#b45309}
+html[data-theme="light"] .cinema-warning-icon path:nth-child(2){stroke:#b45309}
+html[data-theme="light"] .cinema-warning-icon circle{fill:#b45309}
+
+/* The accent controls cancel the root inversion, so their focus rings need
+   authored dark outlines to remain visible on the white glass surfaces. */
+html[data-theme="light"] .favorite-button.active:focus-visible,
+html[data-theme="light"] .queue-favorite.active:focus-visible,
+html[data-theme="light"] .playlist-menu-actions .playlist-menu-delete:focus-visible,
+html[data-theme="light"] .photo-chip.favorites-chip.active:focus-visible,
+html[data-theme="light"] .photos-select-toggle.active:focus-visible,
+html[data-theme="light"] .photo-delete-action:focus-visible,
+html[data-theme="light"] .photos-modal-button.primary:focus-visible,
+html[data-theme="light"] .photos-modal-button.ghost:focus-visible,
+html[data-theme="light"] .settings-switch input:focus-visible+span{outline-color:rgba(0,0,0,.55)}
+
 .theme-toggle .moon-icon{display:none}
 html[data-theme="light"] .theme-toggle .sun-icon{display:none}
 html[data-theme="light"] .theme-toggle .moon-icon{display:block}

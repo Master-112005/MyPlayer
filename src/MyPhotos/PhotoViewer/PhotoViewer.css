@@ -699,3 +699,55 @@ html.fullscreen-mode .viewer-drag-strip { display: none; }
   .photo-player, .viewer-info, .viewer-edit { animation: none; }
   .viewer-image-wrap, .viewer-pill, .viewer-window-button, .viewer-nav, .edit-filter, .edit-aspect { transition: none; }
 }
+
+/* ---------- Light theme ---------- */
+/* The viewer follows the MyPhotos background theme. The shared stylesheet
+   inverts the monochrome chrome; media, previews and colored controls below
+   are restored so photos and editor indicators keep their real colors. */
+html[data-theme="light"] .edit-canvas-wrap,
+html[data-theme="light"] #editHistogram,
+html[data-theme="light"] #curveCanvas,
+html[data-theme="light"] .edit-filter,
+html[data-theme="light"] .edit-grade input[type="color"] { filter: invert(1); }
+
+/* The filter thumbnails keep their authored dark glass look, so use dark
+   outlines for hover/active states on the white editor panel. */
+html[data-theme="light"] .edit-filter { border-color: rgba(0, 0, 0, .18); }
+html[data-theme="light"] .edit-filter:hover { border-color: rgba(0, 0, 0, .42); }
+html[data-theme="light"] .edit-filter.active {
+  border-color: #111;
+  box-shadow: inset 0 -30px 26px -22px rgba(0, 0, 0, .85), 0 0 0 2px rgba(0, 0, 0, .45), 0 10px 20px rgba(0, 0, 0, .35);
+}
+html[data-theme="light"] .edit-grade input[type="color"] { border-color: rgba(0, 0, 0, .18); }
+html[data-theme="light"] .edit-grade input[type="color"]:hover { border-color: rgba(0, 0, 0, .4); }
+
+/* Temperature, tint and hue ramps are semantic color scales, so cancel the
+   root inversion on the track while the thumb and ring still adapt. */
+html[data-theme="light"] .edit-slider.temperature-track input[type="range"]::-webkit-slider-runnable-track,
+html[data-theme="light"] .edit-slider.tint-track input[type="range"]::-webkit-slider-runnable-track,
+html[data-theme="light"] .edit-slider.hue-track input[type="range"]::-webkit-slider-runnable-track { filter: invert(1); }
+
+/* Mixer channel chips use inverse-authored colors so the final composited
+   dots, active borders and glows still show their real hues in light mode. */
+html[data-theme="light"] .edit-channel[data-mixer-channel="red"] { --channel: #00a0a8; }
+html[data-theme="light"] .edit-channel[data-mixer-channel="orange"] { --channel: #0060ba; }
+html[data-theme="light"] .edit-channel[data-mixer-channel="yellow"] { --channel: #0029f5; }
+html[data-theme="light"] .edit-channel[data-mixer-channel="green"] { --channel: #b3269b; }
+html[data-theme="light"] .edit-channel[data-mixer-channel="aqua"] { --channel: #cd292e; }
+html[data-theme="light"] .edit-channel[data-mixer-channel="blue"] { --channel: #b47400; }
+html[data-theme="light"] .edit-channel[data-mixer-channel="purple"] { --channel: #649200; }
+html[data-theme="light"] .edit-channel[data-mixer-channel="magenta"] { --channel: #00a02d; }
+
+/* Destructive window action cancels the root inversion and uses a crimson
+   light palette instead of letting the pink glyph invert to teal. */
+html[data-theme="light"] .viewer-window-button.delete-button {
+  filter: invert(1);
+  color: #b3261e;
+  border-color: rgba(179, 38, 30, .28);
+  background: rgba(214, 74, 64, .07);
+}
+html[data-theme="light"] .viewer-window-button.delete-button:hover {
+  color: #8c1d18;
+  border-color: rgba(179, 38, 30, .5);
+  background: rgba(214, 74, 64, .2);
+}

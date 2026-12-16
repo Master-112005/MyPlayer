@@ -166,3 +166,19 @@ html.fullscreen-mode mpv-video{border-radius:0}
 .volume-warning-actions button:hover{background:rgba(255,255,255,.15)}
 .volume-warning-actions .volume-warning-enable{border-color:rgba(255,196,61,.45);background:rgba(255,196,61,.17);color:#ffe09a}
 .volume-warning-actions button:focus-visible{outline:2px solid rgba(255,255,255,.7);outline-offset:2px}
+
+/* ---------- Light theme ---------- */
+/* The player follows the MyCinema background theme. The video surface and
+   warning accents cancel the inversion so their real colors stay intact. */
+html[data-theme="light"]{filter:invert(1)}
+html[data-theme="light"] mpv-video{filter:invert(1)}
+html[data-theme="light"] dialog{filter:invert(1)}
+html[data-theme="light"] .volume-warning-icon{filter:invert(1)}
+html[data-theme="light"] .volume-warning-icon path:first-child{fill:rgba(255,196,61,.26);stroke:#b45309}
+html[data-theme="light"] .volume-warning-icon path:nth-child(2){stroke:#b45309}
+html[data-theme="light"] .volume-warning-icon circle{fill:#b45309}
+html[data-theme="light"] .volume-warning-actions .volume-warning-enable{filter:invert(1);border-color:rgba(180,83,9,.45);background:rgba(255,168,64,.16);color:#8a4b08}
+html[data-theme="light"] .setting-switch span{filter:invert(1);border:0;background:#8e8e93;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
+html[data-theme="light"] .setting-switch span::after{background:linear-gradient(180deg,#fff,#f4f4f4);box-shadow:0 1px 3px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.96)}
+html[data-theme="light"] .setting-switch input:checked+span{border-color:transparent;background:#34c759}
+html[data-theme="light"] .setting-switch input:focus-visible+span{outline-color:rgba(0,0,0,.55)}
