@@ -8957,7 +8957,10 @@ html[data-theme="light"] .cinema-view {
   align-items: center;
   justify-content: normal;
   padding: 0 var(--mini-pad-x);
-  -webkit-app-region: drag;
+  /* Keep the content surface non-draggable: the topbar (minimise/close)
+     precedes this section in the DOM, so a drag region here overrides the
+     buttons' no-drag area in Chromium and swallows their clicks. */
+  -webkit-app-region: no-drag;
 }
 .window-shell.mini-mode .eyebrow,
 .window-shell.mini-mode .track-actions,
@@ -9039,6 +9042,9 @@ html[data-theme="light"] .cinema-view {
 }
 .window-shell.mini-mode .track-copy {
   width: 100%;
+  /* Dragging the strip starts from the title/artist area, which stops short
+     of the top-right window buttons so it never covers them. */
+  -webkit-app-region: drag;
 }
 .window-shell.mini-mode .track-title-row {
   display: flex;
