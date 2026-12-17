@@ -1527,7 +1527,10 @@ const MINI_QUEUE_REVEAL_PX = 130;
 
 function setMiniQueueReveal(progress) {
   miniQueueReveal = Math.min(1, Math.max(0, progress));
+  const wasOpen = miniQueueOpen;
   miniQueueOpen = miniQueueReveal > 0;
+  // The compact mini window grows downward while the queue is showing.
+  if (miniQueueOpen !== wasOpen) window.player.setMiniQueue?.(miniQueueOpen)?.catch?.(() => {});
   ui.miniQueuePanel.style.setProperty('--mini-queue-progress', miniQueueReveal.toFixed(4));
   ui.miniQueuePanel.classList.toggle('open', miniQueueReveal >= 0.999);
   ui.miniQueuePanel.setAttribute('aria-hidden', String(!miniQueueOpen));

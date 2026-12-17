@@ -112,6 +112,7 @@ contextBridge.exposeInMainWorld('player', {
   },
   getMiniMode: () => ipcRenderer.invoke('get-mini-mode'),
   setMiniMode: mini => ipcRenderer.invoke('set-mini-mode', mini),
+  setMiniQueue: open => ipcRenderer.invoke('set-mini-queue', Boolean(open)),
   close: () => ipcRenderer.send('window-close'),
   minimize: () => ipcRenderer.send('window-minimize')
 });

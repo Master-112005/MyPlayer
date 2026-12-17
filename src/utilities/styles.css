@@ -8935,3 +8935,360 @@ html[data-theme="light"] .cinema-view {
   letter-spacing: .6px;
   pointer-events: none;
 }
+
+/* ==========================================================================
+   MyMusic mini player redesign: compact 340 x 88 strip
+   Artwork | title + artist | seek with times | transport + options
+   ========================================================================== */
+.window-shell.mini-mode {
+  --mini-pad-x: 12px;
+  min-height: 0;
+  border-radius: 20px;
+}
+.window-shell.mini-mode .player-content {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 88px;
+  display: grid;
+  grid-template-columns: 64px minmax(0,1fr);
+  grid-template-rows: 30px 12px 28px;
+  gap: 2px 11px;
+  align-content: center;
+  align-items: center;
+  justify-content: normal;
+  padding: 0 var(--mini-pad-x);
+  -webkit-app-region: drag;
+}
+.window-shell.mini-mode .eyebrow,
+.window-shell.mini-mode .track-actions,
+.window-shell.mini-mode .visualizer,
+.window-shell.mini-mode .artwork-glow,
+.window-shell.mini-mode .volume-icon-bubble,
+.window-shell.mini-mode #volumeBar,
+.window-shell.mini-mode #volumeValue,
+.window-shell.mini-mode .transport>.control-button.secondary {
+  display: none;
+}
+
+/* Artwork: tap to expand, with a hover cue */
+.window-shell.mini-mode .artwork-wrap {
+  grid-column: 1;
+  grid-row: 1 / 4;
+  align-self: center;
+  width: 64px;
+  height: 64px;
+  aspect-ratio: auto;
+  margin: 0;
+  -webkit-app-region: no-drag;
+}
+.window-shell.mini-mode .artwork {
+  border-radius: 14px;
+}
+.window-shell.mini-mode .cover-core {
+  width: 28px;
+  height: 28px;
+}
+.window-shell.mini-mode .cover-glyph {
+  font-size: 19px;
+}
+.window-shell.mini-mode .mode-toggle:not(.theme-toggle) {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 26px;
+  height: 26px;
+  margin: auto;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(255,255,255,.3);
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(10,12,16,.5);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  opacity: 0;
+  transform: scale(.85);
+  transition: opacity .2s ease,transform .3s cubic-bezier(.16,1,.3,1);
+}
+.window-shell.mini-mode .mode-toggle:not(.theme-toggle) svg {
+  width: 12px;
+  height: 12px;
+}
+.window-shell.mini-mode .mode-toggle:not(.theme-toggle) .shrink-icon {
+  display: none;
+}
+.window-shell.mini-mode .mode-toggle:not(.theme-toggle) .expand-icon {
+  display: block;
+}
+.window-shell.mini-mode .artwork-wrap:hover .mode-toggle:not(.theme-toggle),
+.window-shell.mini-mode .mode-toggle:not(.theme-toggle):focus-visible {
+  opacity: 1;
+  transform: none;
+}
+
+/* Title, artist and favourite */
+.window-shell.mini-mode .track-details {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  display: block;
+  min-height: 0;
+  margin: 0;
+  padding: 0 46px 0 0;
+}
+.window-shell.mini-mode .track-copy {
+  width: 100%;
+}
+.window-shell.mini-mode .track-title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.window-shell.mini-mode .track-title-row h1 {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 16px;
+  letter-spacing: -.15px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.window-shell.mini-mode #trackArtist {
+  margin: 1px 0 0;
+  overflow: hidden;
+  font-size: 10px;
+  line-height: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: .66;
+}
+.window-shell.mini-mode .mini-favorite-button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin: -2px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-app-region: no-drag;
+}
+.window-shell.mini-mode .mini-favorite-button:hover {
+  background: var(--ui-fill-43);
+}
+.window-shell.mini-mode .mini-favorite-button svg {
+  width: 14px;
+}
+
+/* Minimise and close sit in the top-right corner */
+.window-shell.mini-mode .topbar,
+.window-shell.mini-mode:has(.mini-queue.open) .topbar {
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  left: auto;
+  width: auto;
+  height: 20px;
+  padding: 0;
+  z-index: 5;
+  opacity: 1;
+  pointer-events: none;
+  transition: none;
+  -webkit-app-region: no-drag;
+}
+.window-shell.mini-mode .window-actions {
+  width: auto;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+.window-shell.mini-mode #minimizeButton,
+.window-shell.mini-mode .close-action {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ui-fill-43);
+}
+.window-shell.mini-mode #minimizeButton svg,
+.window-shell.mini-mode .close-action svg {
+  width: 10px;
+  height: 10px;
+}
+
+/* Seek bar with the times on either side */
+.window-shell.mini-mode .progress-area {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: center;
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center;
+  column-gap: 7px;
+  height: 12px;
+  margin: 0;
+  padding: 0;
+}
+.window-shell.mini-mode .time-row {
+  display: contents;
+}
+.window-shell.mini-mode #currentTime,
+.window-shell.mini-mode #duration {
+  grid-row: 1;
+  min-width: 20px;
+  font-size: 8.5px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  opacity: .62;
+}
+.window-shell.mini-mode #currentTime {
+  grid-column: 1;
+  text-align: left;
+}
+.window-shell.mini-mode #duration {
+  grid-column: 3;
+  text-align: right;
+}
+.window-shell.mini-mode .seek-control,
+.window-shell.mini-mode #seekBar {
+  grid-column: 2;
+  grid-row: 1;
+  height: 12px;
+  -webkit-app-region: no-drag;
+}
+.window-shell.mini-mode .seek-rail {
+  height: 4px;
+}
+.window-shell.mini-mode .seek-thumb {
+  width: 9px;
+  height: 9px;
+  opacity: 0;
+  transition: opacity .15s ease;
+}
+.window-shell.mini-mode .seek-control:hover .seek-thumb,
+.window-shell.mini-mode .seek-control:focus-visible .seek-thumb {
+  opacity: 1;
+}
+
+/* Controls: transport on the left, options on the right */
+.window-shell.mini-mode .transport {
+  grid-column: 2;
+  grid-row: 3;
+  justify-self: start;
+  position: static;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  transform: none;
+  -webkit-app-region: no-drag;
+}
+.window-shell.mini-mode .transport>.control-button {
+  width: 30px;
+  height: 26px;
+  border-radius: 999px;
+}
+.window-shell.mini-mode .transport>.play-button {
+  width: 40px;
+  height: 28px;
+  border-radius: 999px;
+}
+.window-shell.mini-mode .transport>.control-button svg {
+  width: 14px;
+  height: 14px;
+}
+.window-shell.mini-mode .transport>.play-button svg {
+  width: 15px;
+  height: 15px;
+}
+.window-shell.mini-mode .volume-row {
+  grid-column: 2;
+  grid-row: 3;
+  justify-self: end;
+  position: static;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  transform: none;
+  -webkit-app-region: no-drag;
+}
+.window-shell.mini-mode .mini-playback-options-button,
+.window-shell.mini-mode .mini-queue-button,
+.window-shell.mini-mode .mini-mute-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  flex: none;
+  padding: 0;
+  border-radius: 999px;
+}
+.window-shell.mini-mode .mini-playback-options-button svg,
+.window-shell.mini-mode .mini-queue-button svg,
+.window-shell.mini-mode .mini-mute-button svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Shuffle / repeat popover slides over the option buttons while open */
+.window-shell.mini-mode .playback-options {
+  display: contents;
+}
+.window-shell.mini-mode .playback-options-menu {
+  position: absolute;
+  left: auto;
+  top: auto;
+  right: var(--mini-pad-x);
+  bottom: 6px;
+  z-index: 7;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 17px;
+  background: linear-gradient(145deg,var(--ui-fill-166),var(--ui-fill-167));
+  transform-origin: bottom right;
+}
+.window-shell.mini-mode .playback-options-menu .playback-option {
+  width: 30px;
+  height: 24px;
+  border-radius: 999px;
+}
+
+/* Up next drops down below the strip; the window grows to fit it */
+.window-shell.mini-mode .mini-queue {
+  inset: 88px 0 0 0;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--ui-line-16);
+  border-radius: 0 0 20px 20px;
+  box-shadow: none;
+  opacity: var(--mini-queue-progress,0);
+  transform: translate3d(0,calc((1 - var(--mini-queue-progress,0)) * -10px),0);
+}
+.window-shell.mini-mode .mini-queue-head {
+  height: 22px;
+}
+
+.window-shell.mini-mode .toast {
+  bottom: auto;
+  top: 6px;
+}

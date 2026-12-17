@@ -321,6 +321,11 @@ if (launchMode === 'cinema') {
 
 let mainWindow;
 let mainWindowMiniMode = false;
+// Compact mini player. Width/height are in CSS pixels (the web contents run at
+// zoom 1 in mini mode); the queue drops down below the player by growing the
+// window, so the 88px control strip never changes.
+const MINI_WINDOW = { width: 340, height: 88, queueExtra: 176 };
+let miniQueueShift = 0;
 let mainWindowFullscreen = false;
 let mainWindowRestoreBounds = null;
 let mainWindowRestoreMaxSize = null;
@@ -1744,13 +1749,9 @@ ipcMain.handle('track-info', async (_event, filePath) => {
 ipcMain.handle('get-mini-mode', event => Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && mainWindowMiniMode));
 ipcMain.handle('set-mini-mode', (event, mini) => {
   if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || typeof mini !== 'boolean') return false;
-  // The mini player was enlarged by 14%, then trimmed twice by 4% of each
-  // result, so the window and its web contents zoom scale together at about
-  // 5.1% over the original widget. The MyMusic UI scale increase applies only
-  // to the main window, so the mini player keeps its previous size.
-  const miniScale = 1.14 * 0.96 * 0.96;
-  const width = mini ? Math.round(440 * miniScale) : MUSIC_WINDOW_PRESET.width;
-  const height = mini ? Math.round(140 * miniScale) : MUSIC_WINDOW_PRESET.height;
+  miniQueueShift = 0;
+  const width = mini ? MINI_WINDOW.width : MUSIC_WINDOW_PRESET.width;
+  const height = mini ? MINI_WINDOW.height : MUSIC_WINDOW_PRESET.height;
   const area = screen.getDisplayMatching(mainWindow.getBounds()).workArea;
   const target = {
     x: area.x + Math.round((area.width - width) / 2),
@@ -1763,13 +1764,13 @@ ipcMain.handle('set-mini-mode', (event, mini) => {
     mainWindow.setAlwaysOnTop(mini);
     mainWindow.setMaximizable(!mini);
     mainWindow.setResizable(false);
-    mainWindow.setMinimumSize(320, 128);
+    mainWindow.setMinimumSize(200, 60);
     mainWindow.setMaximumSize(area.width, area.height);
-    mainWindow.webContents.setZoomFactor(mini ? miniScale : MUSIC_UI_SCALE);
+    mainWindow.webContents.setZoomFactor(mini ? 1 : MUSIC_UI_SCALE);
     mainWindow.setBounds(target);
     mainWindow.setResizable(!mini);
-    mainWindow.setMinimumSize(mini ? Math.round(400 * miniScale) : MUSIC_WINDOW_PRESET.minWidth, mini ? Math.round(128 * miniScale) : MUSIC_WINDOW_PRESET.minHeight);
-    mainWindow.setMaximumSize(mini ? Math.round(560 * miniScale) : MUSIC_WINDOW_PRESET.maxWidth, mini ? Math.round(180 * miniScale) : MUSIC_WINDOW_PRESET.maxHeight);
+    mainWindow.setMinimumSize(mini ? MINI_WINDOW.width : MUSIC_WINDOW_PRESET.minWidth, mini ? MINI_WINDOW.height : MUSIC_WINDOW_PRESET.minHeight);
+    mainWindow.setMaximumSize(mini ? MINI_WINDOW.width : MUSIC_WINDOW_PRESET.maxWidth, mini ? MINI_WINDOW.height + MINI_WINDOW.queueExtra : MUSIC_WINDOW_PRESET.maxHeight);
     const bounds = mainWindow.getBounds();
     if (!matchesTargetSize(bounds)) throw new Error(`Unexpected window size ${bounds.width}x${bounds.height}; expected about ${width}x${height}`);
     mainWindowMiniMode = mini;
@@ -1785,6 +1786,23 @@ ipcMain.handle('set-mini-mode', (event, mini) => {
   mainWindow.show();
   mainWindow.focus();
   return mini;
+});
+ipcMain.handle('set-mini-queue', (event, open) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || !mainWindowMiniMode) return false;
+  const bounds = mainWindow.getBounds();
+  const area = screen.getDisplayMatching(bounds).workArea;
+  const height = MINI_WINDOW.height + (open ? MINI_WINDOW.queueExtra : 0);
+  let y = bounds.y;
+  if (open) {
+    // Near the bottom of the screen, slide the window up so the queue stays visible.
+    miniQueueShift = Math.max(0, bounds.y + height - (area.y + area.height));
+    y = bounds.y - miniQueueShift;
+  } else {
+    y = bounds.y + miniQueueShift;
+    miniQueueShift = 0;
+  }
+  mainWindow.setBounds({ x: bounds.x, y, width: MINI_WINDOW.width, height });
+  return true;
 });
 ipcMain.on('window-close', event => {
   const window = BrowserWindow.fromWebContents(event.sender);
