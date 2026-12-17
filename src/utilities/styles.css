@@ -9298,3 +9298,69 @@ html[data-theme="light"] .cinema-view {
   bottom: auto;
   top: 6px;
 }
+
+/* ==========================================================================
+   Mini player control row (left to right):
+   favourite | playback options | previous | play/pause | next | queue | volume
+   All seven controls live in .transport; play/pause sits in the middle.
+   ========================================================================== */
+.window-shell.mini-mode .transport {
+  grid-column: 2;
+  grid-row: 3;
+  justify-self: stretch;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  transform: none;
+}
+/* Volume now lives in the transport row, so the old option row is not needed. */
+.window-shell.mini-mode .volume-row {
+  display: none;
+}
+.window-shell.mini-mode .transport>.mini-favorite-button,
+.window-shell.mini-mode .transport>.mini-playback-options-button,
+.window-shell.mini-mode .transport>.mini-queue-button,
+.window-shell.mini-mode .transport>.mini-mute-button {
+  order: 0;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+}
+.window-shell.mini-mode .transport>.mini-favorite-button svg,
+.window-shell.mini-mode .transport>.mini-playback-options-button svg,
+.window-shell.mini-mode .transport>.mini-queue-button svg,
+.window-shell.mini-mode .transport>.mini-mute-button svg {
+  width: 13px;
+  height: 13px;
+}
+.window-shell.mini-mode .transport>.mini-favorite-button svg {
+  width: 14px;
+  height: 14px;
+}
+.window-shell.mini-mode .transport>.control-button:not(.mini-playback-options-button) {
+  order: 0;
+  flex: none;
+  width: 30px;
+  height: 26px;
+}
+.window-shell.mini-mode .transport>.play-button {
+  order: 0;
+  flex: none;
+}
+/* The shuffle/repeat popover now opens over the options button on the left. */
+.window-shell.mini-mode .playback-options-menu {
+  left: calc(var(--mini-pad-x) + 64px + 11px + 28px);
+  right: auto;
+  transform-origin: bottom left;
+}
