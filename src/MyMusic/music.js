@@ -64,6 +64,20 @@ let recommendationMetadataSource = null;
 let recommendationMetadataTask = null;
 let recommendationIndexing = false;
 let searchRenderTimer;
+const windowShell = document.querySelector('.window-shell');
+// Render bookkeeping: lists are only rebuilt when what they show has changed,
+// and never while they are off screen. This is what keeps the app smooth.
+let queueSignature = '';
+let queueViewKey = '';
+let queueRefreshTimer = 0;
+let playlistGridSignature = '';
+let recommendationSignature = '';
+let trackPathMap = new Map();
+let trackPathMapSource = null;
+let artworkWarmupTimer = 0;
+const artworkWarmPending = new Set();
+let artworkWarmActive = 0;
+let artworkWarmScheduled = false;
 let recommendationSessionPosition = 0;
 const searchFieldCache = new WeakMap();
 const queueArtworkObserver = new IntersectionObserver(entries => {
@@ -630,12 +644,24 @@ function playlistCoverKey(playlist) {
   return playlistCovers.some(item => item.key === cover) ? cover : '';
 }
 function renderPlaylists() {
+  // The counters are cheap and always stay current.
   ui.homeSongCount.textContent = `${tracks.length} ${tracks.length === 1 ? 'song' : 'songs'}`;
   const favoriteCount = tracks.filter(track => favorites.has(track.path)).length;
   ui.favoriteSongCount.textContent = `${favoriteCount} ${favoriteCount === 1 ? 'song' : 'songs'}`;
   ui.recommendationSongCount.textContent = !tracks.length ? 'Choose a music folder to begin' : recommendationIndexing ? 'Learning your listening taste…' : 'Picked from your library';
+  // The recommendation shelf and the playlist cards live on the Home screen
+  // only. Building them while another screen is open just wastes frames (the
+  // first recommendation pass builds a whole taste model), so Home rebuilds
+  // them when it is shown again.
+  if (homeView !== 'home') return;
   renderRecommendationPreview();
-  ui.playlistGrid.replaceChildren();
+  renderPlaylistGrid();
+}
+function renderPlaylistGrid() {
+  const signature = playlists.map(playlist => `${playlist.id}\u0001${playlist.name}\u0001${playlistCoverKey(playlist)}\u0001${playlist.tracks.length}`).join('\u0002');
+  if (signature === playlistGridSignature && ui.playlistGrid.childElementCount === playlists.length) return;
+  playlistGridSignature = signature;
+  const cards = document.createDocumentFragment();
   for (const playlist of playlists) {
     const card = document.createElement('button');
     card.className = 'home-card playlist-card'; card.type = 'button';
@@ -654,8 +680,9 @@ function renderPlaylists() {
     }
     const name = document.createElement('strong'); name.textContent = playlist.name;
     const count = document.createElement('small'); count.textContent = `${playlist.tracks.length} ${playlist.tracks.length === 1 ? 'song' : 'songs'}`;
-    card.append(name, count); card.addEventListener('click', () => showHome('playlist', playlist.id)); ui.playlistGrid.append(card);
+    card.append(name, count); card.addEventListener('click', () => showHome('playlist', playlist.id)); cards.append(card);
   }
+  ui.playlistGrid.replaceChildren(cards);
 }
 function currentMenuPlaylist() {
   return homeView === 'playlist' ? playlists.find(item => item.id === selectedPlaylistId) || null : null;
@@ -732,9 +759,15 @@ async function deleteCurrentPlaylist() {
   showToast(`Removed ${playlist.name}`);
 }
 function renderRecommendationPreview() {
+  const waiting = !tracks.length || recommendationIndexing;
+  const paths = waiting ? [] : recommender.recommend(currentIndex).slice(0, 10);
+  const signature = waiting ? `wait:${tracks.length}` : `${tracks.length}|${paths.join('|')}`;
+  // Same picks as last time: keep the existing shelf instead of rebuilding it.
+  if (signature === recommendationSignature && ui.recommendationPreview.childElementCount) return;
+  recommendationSignature = signature;
   recommendationArtworkObserver.disconnect();
   ui.recommendationPreview.replaceChildren();
-  if (!tracks.length || recommendationIndexing) {
+  if (waiting) {
     const message = document.createElement('small');
     message.className = 'recommendation-preview-message';
     message.textContent = !tracks.length ? 'Add a music folder to get started' : 'Preparing your picks…';
@@ -743,9 +776,8 @@ function renderRecommendationPreview() {
     return;
   }
   const rail = document.createElement('div'); rail.className = 'recommendation-rail';
-  const paths = recommender.recommend(currentIndex).slice(0, 10);
   for (const path of paths) {
-    const track = tracks.find(item => item.path === path);
+    const track = trackForPath(path);
     if (!track) continue;
     const row = document.createElement('button');
     row.type = 'button'; row.className = 'recommendation-song';
@@ -766,6 +798,7 @@ function renderRecommendationPreview() {
     rail.append(row);
   }
   ui.recommendationPreview.append(rail);
+  warmArtwork(paths.map(trackForPath).filter(Boolean), 10);
   const updateFade = () => {
     const maxScroll = Math.max(0, rail.scrollWidth - rail.clientWidth);
     rail.classList.toggle('recommendation-scrollable', maxScroll > 1);
@@ -834,7 +867,11 @@ function showHome(view = 'home', playlistId = null, returnToPlayer = false) {
   closePlaylistMenu();
   ui.homeTitle.textContent = view === 'playlist' ? playlist?.name || 'Playlist' : view === 'favorites' ? 'Favorites' : view === 'recommendations' ? 'Made for You' : view === 'settings' ? 'Settings' : view === 'search' ? 'Search' : view === 'queue' ? 'Queue' : view === 'all' ? 'All Songs' : 'Home';
   ui.queuePanel.classList.remove('search-open'); ui.homeSearch.classList.add('hidden');
-  ui.searchInput.value = ''; renderPlaylists(); renderQueue();
+  ui.searchInput.value = '';
+  renderPlaylists();
+  // Home and Settings do not show the song list, so it is not built for them.
+  if (['all', 'playlist', 'favorites', 'recommendations', 'search', 'queue'].includes(view)) renderQueue(true);
+  if (view === 'playlist' && playlist) warmArtwork(playlist.tracks.map(trackForPath).filter(Boolean), 24);
   if (sortMode === 'title' && ['all', 'playlist', 'favorites'].includes(view)) void indexSearchMetadata();
   if (['home', 'recommendations'].includes(view)) ensureRecommendationMetadata();
 }
@@ -1036,6 +1073,13 @@ function scoreTrackSearch(track, clauses) {
   }
   return score;
 }
+function prioritisedIndexOrder(source) {
+  const playlist = homeView === 'playlist' ? playlists.find(item => item.id === selectedPlaylistId) : null;
+  const first = playlist ? playlist.tracks.map(trackForPath).filter(Boolean) : homeView === 'favorites' ? source.filter(track => favorites.has(track.path)) : [];
+  if (!first.length) return source;
+  const seen = new Set(first);
+  return [...first, ...source.filter(track => !seen.has(track))];
+}
 function indexSearchMetadata() {
   const source = tracks;
   if (!source.length) return Promise.resolve();
@@ -1044,19 +1088,22 @@ function indexSearchMetadata() {
   searchMetadataSource = source;
   searchIndexing = true;
   let cursor = 0, indexed = 0;
+  // Songs of the list on screen go first, so a title-sorted playlist settles
+  // quickly instead of reshuffling while the whole library is read.
+  const order = prioritisedIndexOrder(source);
   searchMetadataTask = Promise.all(Array.from({ length: Math.min(3, source.length) }, async () => {
-    while (cursor < source.length) {
-      const track = source[cursor++];
+    while (cursor < order.length) {
+      const track = order[cursor++];
       if (track.searchIndexed) continue;
       try { Object.assign(track, await window.player.getTrackSearchInfo(track.path) || {}); } catch {}
       searchFieldCache.delete(track);
       recommender.invalidate(track);
       track.searchIndexed = true;
       track.recommendationIndexed = true;
-      if (++indexed % 24 === 0 && tracks === source) renderQueue();
+      if (++indexed % 24 === 0 && tracks === source) scheduleQueueRefresh();
     }
   })).then(() => {
-    if (tracks === source) { searchIndexing = false; renderQueue(); }
+    if (tracks === source) { searchIndexing = false; clearTimeout(queueRefreshTimer); queueRefreshTimer = 0; renderQueue(); }
   });
   return searchMetadataTask;
 }
@@ -1081,16 +1128,122 @@ function indexRecommendationMetadata() {
   });
   return recommendationMetadataTask;
 }
-function renderQueue() {
+const QUEUE_PLAYING_ICON = '<svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="2" height="4" rx="1"/><rect x="6" y="4" width="2" height="10" rx="1"/><rect x="10" y="2" width="2" height="14" rx="1"/><rect x="14" y="6" width="2" height="6" rx="1"/></svg>';
+const QUEUE_PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M5.75 3C4.78 3 4 3.78 4 4.75v14.5c0 .97.78 1.75 1.75 1.75h3.5c.96 0 1.75-.78 1.75-1.75V4.75C11 3.78 10.2 3 9.25 3h-3.5Zm9 0C13.78 3 13 3.78 13 4.75v14.5c0 .97.78 1.75 1.75 1.75h3.5c.96 0 1.75-.78 1.75-1.75V4.75C20 3.78 19.2 3 18.25 3h-3.5Z"/></svg>';
+const QUEUE_PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M5 5.27c0-1.7 1.83-2.79 3.33-1.97l12.36 6.72a2.25 2.25 0 0 1 0 3.96L8.33 20.7A2.25 2.25 0 0 1 5 18.73V5.27Z"/></svg>';
+function queueSurfaceVisible() {
+  return windowShell.classList.contains('home-open') && !ui.homeLibrary.classList.contains('hidden');
+}
+// Path lookups used to scan the whole library for every row; a map keeps them instant.
+function trackForPath(path) {
+  if (trackPathMapSource !== tracks || trackPathMap.size !== tracks.length) {
+    trackPathMap = new Map(tracks.map(track => [track.path, track]));
+    trackPathMapSource = tracks;
+  }
+  return trackPathMap.get(path);
+}
+// Brings the rows that are already on screen in line with the current state
+// (now playing, play/pause, queued, favourites, titles) without rebuilding them.
+function syncQueueRowState() {
+  const playing = currentIndex >= 0 && !audio.paused;
+  const currentPath = tracks[currentIndex]?.path;
+  const queueView = homeView === 'queue';
+  for (const row of ui.queueList.children) {
+    const track = row.__track;
+    if (!track) continue;
+    const isCurrent = track.path === currentPath;
+    const queued = playNextPaths.includes(track.path);
+    row.classList.toggle('current', isCurrent);
+    row.classList.toggle('queued-next', queued);
+    row.dataset.canRemove = queued || homeView === 'playlist' || (queueView && !isCurrent) ? '1' : '0';
+    const showPlaying = isCurrent && playing;
+    const artwork = row.querySelector('.queue-artwork');
+    const indicator = artwork?.querySelector('.queue-artwork-playing');
+    if (artwork && showPlaying && !indicator) {
+      const marker = document.createElement('span');
+      marker.className = 'queue-artwork-playing'; marker.setAttribute('aria-label', 'Now playing');
+      marker.innerHTML = QUEUE_PLAYING_ICON;
+      artwork.append(marker);
+    } else if (!showPlaying && indicator) indicator.remove();
+    const playButton = row.querySelector('.queue-play');
+    const playState = showPlaying ? 'pause' : 'play';
+    if (playButton && playButton.dataset.state !== playState) {
+      playButton.innerHTML = showPlaying ? QUEUE_PAUSE_ICON : QUEUE_PLAY_ICON;
+      playButton.dataset.state = playState;
+    }
+    const label = row.querySelector('.queue-track strong');
+    if (label) {
+      const title = track.title || track.filename.replace(/\.[^.]+$/, '');
+      if (label.textContent !== title) label.textContent = title;
+      const subtitle = label.nextElementSibling;
+      const artist = track.artist || 'Tap to play';
+      if (subtitle && subtitle.textContent !== artist) subtitle.textContent = artist;
+    }
+    const favorite = row.querySelector('.queue-favorite');
+    const isFavorite = favorites.has(track.path);
+    if (favorite && favorite.classList.contains('active') !== isFavorite) {
+      favorite.classList.toggle('active', isFavorite);
+      favorite.title = isFavorite ? 'Remove from favorites' : 'Add to favorites';
+      favorite.setAttribute('aria-label', favorite.title);
+      favorite.setAttribute('aria-pressed', String(isFavorite));
+    }
+  }
+}
+// Metadata indexing finishes tracks in bursts; refreshing the list for every
+// burst made it reshuffle and blink, so refreshes are spaced out.
+function scheduleQueueRefresh(delay = 400) {
+  if (queueRefreshTimer) return;
+  queueRefreshTimer = setTimeout(() => { queueRefreshTimer = 0; renderQueue(); }, delay);
+}
+// Cover art is read from the files on demand, which is why rows used to pop in
+// as you scrolled. Playlist, favourite and recommended songs are loaded quietly
+// in the background so their covers are already there when a list opens.
+function warmArtwork(list, limit = 24) {
+  for (const track of list.slice(0, limit)) {
+    if (track && !track.artworkLoaded && !track.infoPromise) artworkWarmPending.add(track);
+  }
+  if (!artworkWarmPending.size || artworkWarmScheduled) return;
+  artworkWarmScheduled = true;
+  const run = () => {
+    artworkWarmScheduled = false;
+    while (artworkWarmActive < 2 && artworkWarmPending.size) {
+      const track = artworkWarmPending.values().next().value;
+      artworkWarmPending.delete(track);
+      if (track.artworkLoaded || track.infoPromise) continue;
+      artworkWarmActive++;
+      fetchTrackInfo(track).catch(() => {}).finally(() => {
+        artworkWarmActive--;
+        if (artworkWarmPending.size) warmArtwork([]);
+      });
+    }
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 700 });
+  else setTimeout(run, 80);
+}
+function warmLibraryArtwork() {
+  const list = [];
+  for (const playlist of playlists) for (const path of playlist.tracks.slice(0, 18)) { const track = trackForPath(path); if (track) list.push(track); }
+  let favoriteCount = 0;
+  for (const track of tracks) if (favorites.has(track.path)) { list.push(track); if (++favoriteCount >= 18) break; }
+  warmArtwork(list, 400);
+}
+function scheduleArtworkWarmup() {
+  clearTimeout(artworkWarmupTimer);
+  artworkWarmupTimer = setTimeout(warmLibraryArtwork, 700);
+}
+function renderQueue(force = false) {
+  // Nothing to draw while the player screen, Home or Settings is open. The
+  // list is brought up to date the moment its screen is shown again.
+  if (!force && !queueSurfaceVisible()) { updateQueueStatus(); return; }
   const previousScrollTop = ui.queueList.scrollTop;
-  ui.queueList.replaceChildren();
+  const indexOfTrack = new Map(tracks.map((item, position) => [item, position]));
   const playlist = homeView === 'playlist' ? playlists.find(item => item.id === selectedPlaylistId) : null;
-  let visibleTracks = playlist ? playlist.tracks.map(path => tracks.find(track => track.path === path)).filter(Boolean) : homeView === 'favorites' ? tracks.filter(track => favorites.has(track.path)) : homeView === 'recommendations' ? recommender.recommend(currentIndex).map(path => tracks.find(track => track.path === path)).filter(Boolean) : tracks;
+  let visibleTracks = playlist ? playlist.tracks.map(trackForPath).filter(Boolean) : homeView === 'favorites' ? tracks.filter(track => favorites.has(track.path)) : homeView === 'recommendations' ? recommender.recommend(currentIndex).map(trackForPath).filter(Boolean) : tracks;
   const queueView = homeView === 'queue';
   if (queueView) {
     const currentPath = tracks[currentIndex]?.path;
-    const queuedPathList = playNextPaths.filter(path => path !== currentPath && tracks.some(track => track.path === path));
-    const sequence = (playbackPaths || tracks.map(track => track.path)).filter(path => tracks.some(track => track.path === path));
+    const queuedPathList = playNextPaths.filter(path => path !== currentPath && trackForPath(path));
+    const sequence = (playbackPaths || tracks.map(track => track.path)).filter(path => trackForPath(path));
     const anchor = playbackAnchorIndex(sequence);
     const upcomingPaths = anchor >= 0 ? sequence.slice(anchor + 1) : [];
     const orderedPaths = [...(currentPath ? [currentPath] : []), ...queuedPathList, ...upcomingPaths];
@@ -1099,22 +1252,38 @@ function renderQueue() {
       if (seenPaths.has(path)) return false;
       seenPaths.add(path);
       return true;
-    }).map(path => tracks.find(track => track.path === path)).filter(Boolean);
+    }).map(trackForPath).filter(Boolean);
   } else if (!['search', 'recommendations'].includes(homeView)) {
     // Playlists and the library always show their own arrangement; the playing
     // queue lives in the player and never reorders the list they came from.
     visibleTracks = applySortOrder(visibleTracks);
   }
   const queryClauses = parseMusicSearch(ui.searchInput.value);
-  const matches = homeView === 'search' && !queryClauses.length ? [] : visibleTracks.map((track, position) => ({ track, index: tracks.indexOf(track), position, score: scoreTrackSearch(track, queryClauses) })).filter(item => Number.isFinite(item.score));
+  const matches = homeView === 'search' && !queryClauses.length ? [] : visibleTracks.map((track, position) => ({ track, index: indexOfTrack.get(track) ?? -1, position, score: scoreTrackSearch(track, queryClauses) })).filter(item => Number.isFinite(item.score));
   if (queryClauses.length) matches.sort((a, b) => a.score - b.score || a.position - b.position);
+  // Skip the rebuild when the list would come out exactly as it is now. Song
+  // changes, play/pause, favourites and late-arriving tags are patched in place
+  // instead, so rows never blink or reload their artwork.
+  const viewKey = `${homeView}:${playlist?.id || ''}`;
+  const dependsOnCurrent = queueView || homeView === 'recommendations';
+  const signature = [viewKey, ui.searchInput.value, sortMode, shuffle ? 1 : 0, dependsOnCurrent ? currentIndex : '', searchIndexing ? 1 : 0, recommendationIndexing ? 1 : 0, tracks.length, matches.map(item => `${item.index}:${item.track.path}`).join('\n')].join('\u0001');
+  if (signature === queueSignature && ui.queueList.childElementCount === (matches.length || 1)) {
+    syncQueueRowState();
+    updateQueueStatus();
+    return;
+  }
+  queueSignature = signature;
+  const sameView = viewKey === queueViewKey;
+  queueViewKey = viewKey;
+  queueArtworkObserver.disconnect();
+  const rows = document.createDocumentFragment();
   let shown = 0;
   matches.forEach(({ track, index }) => {
     shown++;
     const row = document.createElement('div');
     row.className = 'queue-item' + (index === currentIndex ? ' current' : '') + (playNextPaths.includes(track.path) ? ' queued-next' : '');
     const canReorder = queueView ? track.path !== tracks[currentIndex]?.path : (homeView === 'all' || homeView === 'playlist') && !shuffle && sortMode === 'manual';
-    row.draggable = canReorder; row.dataset.index = String(index); row.dataset.path = track.path; row.title = row.draggable ? (queueView ? 'Drag to move in the queue' : 'Drag to reorder') : '';
+    row.draggable = canReorder; row.dataset.index = String(index); row.dataset.path = track.path; row.__track = track; row.title = row.draggable ? (queueView ? 'Drag to move in the queue' : 'Drag to reorder') : '';
     row.dataset.canRemove = playNextPaths.includes(track.path) || homeView === 'playlist' || (homeView === 'queue' && track.path !== tracks[currentIndex]?.path) ? '1' : '0';
     const swipeNextHint = document.createElement('span');
     swipeNextHint.className = 'queue-swipe-hint next'; swipeNextHint.setAttribute('aria-hidden', 'true');
@@ -1130,7 +1299,7 @@ function renderQueue() {
     else if (!track.artworkLoaded) { artwork.__musicTrack = track; queueArtworkObserver.observe(artwork); }
     if (index === currentIndex && !audio.paused) {
       const playing = document.createElement('span'); playing.className = 'queue-artwork-playing'; playing.setAttribute('aria-label', 'Now playing');
-      playing.innerHTML = '<svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="2" height="4" rx="1"/><rect x="6" y="4" width="2" height="10" rx="1"/><rect x="10" y="2" width="2" height="14" rx="1"/><rect x="14" y="6" width="2" height="6" rx="1"/></svg>';
+      playing.innerHTML = QUEUE_PLAYING_ICON;
       artwork.append(playing);
     }
     const favorite = document.createElement('button'); favorite.type = 'button'; favorite.className = 'queue-favorite' + (favorites.has(track.path) ? ' active' : ''); favorite.title = favorites.has(track.path) ? 'Remove from favorites' : 'Add to favorites'; favorite.setAttribute('aria-label', favorite.title); favorite.setAttribute('aria-pressed', String(favorites.has(track.path)));
@@ -1149,7 +1318,7 @@ function renderQueue() {
     action.setAttribute('aria-label', `${action.title}: ${track.title || track.filename}`);
     action.addEventListener('click', () => addTrackToPlaylist(track.path));
     const playButton = document.createElement('button'); playButton.type = 'button'; playButton.className = 'queue-play'; playButton.title = 'Play'; playButton.setAttribute('aria-label', `Play ${track.title || track.filename}`);
-    playButton.innerHTML = index === currentIndex && !audio.paused ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M5.75 3C4.78 3 4 3.78 4 4.75v14.5c0 .97.78 1.75 1.75 1.75h3.5c.96 0 1.75-.78 1.75-1.75V4.75C11 3.78 10.2 3 9.25 3h-3.5Zm9 0C13.78 3 13 3.78 13 4.75v14.5c0 .97.78 1.75 1.75 1.75h3.5c.96 0 1.75-.78 1.75-1.75V4.75C20 3.78 19.2 3 18.25 3h-3.5Z"/></svg>' : '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M5 5.27c0-1.7 1.83-2.79 3.33-1.97l12.36 6.72a2.25 2.25 0 0 1 0 3.96L8.33 20.7A2.25 2.25 0 0 1 5 18.73V5.27Z"/></svg>';
+    playButton.innerHTML = index === currentIndex && !audio.paused ? QUEUE_PAUSE_ICON : QUEUE_PLAY_ICON;
     indexCell.append(playButton);
     rowContent.append(indexCell, play);
     // Rows are arranged by dragging; playlists and the queue keep no add/remove controls.
@@ -1226,11 +1395,14 @@ function renderQueue() {
       suppressRowClick = true; setTimeout(() => { suppressRowClick = false; }, 500);
     });
     row.append(swipeNextHint, swipeRemoveHint, rowContent);
-    ui.queueList.append(row);
+    rows.append(row);
   });
-  if (!shown) { const empty = document.createElement('div'); empty.className = 'queue-empty'; empty.textContent = queueView ? 'Nothing in the queue. Hover a song and swipe right to play it next.' : homeView === 'search' && !queryClauses.length ? 'Search by song, artist, album, or lyrics' : homeView === 'search' && searchIndexing ? 'Checking song details…' : homeView === 'recommendations' && recommendationIndexing ? 'Learning your music taste…' : queryClauses.length ? 'No matching songs' : homeView === 'favorites' ? 'Your favorite songs will appear here' : homeView === 'recommendations' ? 'Play and favorite songs to personalize your recommendations.' : !tracks.length ? 'Choose a folder to add songs' : playlist ? 'This playlist is empty. Add songs from All Songs.' : 'Choose a folder to add songs'; ui.queueList.append(empty); }
+  if (!shown) { const empty = document.createElement('div'); empty.className = 'queue-empty'; empty.textContent = queueView ? 'Nothing in the queue. Hover a song and swipe right to play it next.' : homeView === 'search' && !queryClauses.length ? 'Search by song, artist, album, or lyrics' : homeView === 'search' && searchIndexing ? 'Checking song details…' : homeView === 'recommendations' && recommendationIndexing ? 'Learning your music taste…' : queryClauses.length ? 'No matching songs' : homeView === 'favorites' ? 'Your favorite songs will appear here' : homeView === 'recommendations' ? 'Play and favorite songs to personalize your recommendations.' : !tracks.length ? 'Choose a folder to add songs' : playlist ? 'This playlist is empty. Add songs from All Songs.' : 'Choose a folder to add songs'; rows.append(empty); }
+  // One swap, so the list is never seen half built.
+  ui.queueList.replaceChildren(rows);
   updateQueueStatus();
-  if (previousScrollTop && ui.queueList.scrollTop !== previousScrollTop) ui.queueList.scrollTop = previousScrollTop;
+  if (!sameView) ui.queueList.scrollTop = 0;
+  else if (previousScrollTop && ui.queueList.scrollTop !== previousScrollTop) ui.queueList.scrollTop = previousScrollTop;
 }
 // Everything that plays after the current song, in order: manually queued
 // songs first, then the rest of the active list (wrapping for repeat-all).
@@ -1572,9 +1744,21 @@ function reconcileLibraryScan(found, previousTrackPath = tracks[currentIndex]?.p
     localStorage.setItem(addedKey, JSON.stringify(added));
   } catch {}
 
-  tracks = found;
+  // Keep the song objects we already have: they carry cover art, tags and the
+  // search/recommendation index. Replacing them on every scan made the next
+  // screen start from scratch and redraw everything.
+  const previousTracks = tracks;
+  const known = new Map(previousTracks.map(track => [track.path.toLocaleLowerCase(), track]));
+  tracks = found.map(item => {
+    const existing = known.get(item.path.toLocaleLowerCase());
+    if (!existing) return item;
+    existing.path = item.path; existing.url = item.url; existing.filename = item.filename;
+    return existing;
+  });
   restoreTrackAddedDates();
   restoreTrackOrder();
+  const libraryUnchanged = previousTracks.length === tracks.length && previousTracks.every((track, position) => track === tracks[position]);
+  if (libraryUnchanged) tracks = previousTracks;
   const previousKey = previousTrackPath?.toLocaleLowerCase();
   currentIndex = previousKey ? tracks.findIndex(track => track.path.toLocaleLowerCase() === previousKey) : -1;
   if (playbackPaths) playbackPaths = playbackPaths.filter(keepReference);
@@ -1596,8 +1780,11 @@ function reconcileLibraryScan(found, previousTrackPath = tracks[currentIndex]?.p
     ui.currentTime.textContent = '0:00'; ui.duration.textContent = '0:00'; setSeekValue(0);
     setPlaying(false); resetArtwork();
   }
+  // A rescan that found nothing new (the usual case) changes nothing on screen.
+  if (libraryUnchanged && !currentWasRemoved && !playlistsChanged && !favoritesChanged) return false;
   setTrackCount(); renderQueue(); renderPlaylists(); updateFavorite(); updatePlaybackHeader(); updateNowPlaying();
   if (['home', 'recommendations'].includes(homeView)) ensureRecommendationMetadata();
+  scheduleArtworkWarmup();
   return currentWasRemoved;
 }
 
@@ -2047,7 +2234,7 @@ ui.cancelPlaylist.addEventListener('click', () => ui.playlistDialog.close());
 ui.cancelAddPlaylist.addEventListener('click', () => ui.addPlaylistDialog.close());
 ui.playlistForm.addEventListener('submit', event => {
   event.preventDefault(); const name = ui.playlistName.value.trim(); if (!name) return;
-  const playlist = { id: crypto.randomUUID(), name, tracks: [] }; playlists.push(playlist); savePlaylists(); ui.playlistDialog.close(); renderPlaylists(); showHome('playlist', playlist.id);
+  const playlist = { id: crypto.randomUUID(), name, tracks: [] }; playlists.push(playlist); savePlaylists(); ui.playlistDialog.close(); showHome('playlist', playlist.id);
 });
 ui.addPlaylistForm.addEventListener('submit', event => {
   event.preventDefault();
@@ -2526,7 +2713,7 @@ if (startupAudioPath) {
     }
   }).catch(() => showToast('Your saved music folder is unavailable'));
 }
-renderPlaylists(); showHome(); updateNowPlaying();
+showHome(); updateNowPlaying();
 void window.player.getMiniMode().then(isMini => {
   miniMode = Boolean(isMini);
   const shell = document.querySelector('.window-shell');

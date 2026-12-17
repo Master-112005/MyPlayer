@@ -181,10 +181,13 @@ function createVideoCard(item, index = 0) {
   details.className = 'video-card-details';
   const title = document.createElement('strong');
   title.textContent = item.title;
-  const meta = document.createElement('small');
-  meta.textContent = item.filename;
-  details.append(title, meta);
-  card.append(poster, details);
+  details.append(title);
+  // Small file-type tag (MP4, MKV...) in the top-right corner of the card.
+  const format = document.createElement('span');
+  format.className = 'video-format';
+  format.textContent = extensionOf(item);
+  format.setAttribute('aria-hidden', 'true');
+  card.append(poster, details, format);
   card.addEventListener('click', () => playItem(item));
   return card;
 }

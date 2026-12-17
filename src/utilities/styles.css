@@ -8808,10 +8808,10 @@ html[data-theme="light"] .cinema-view {
   display: none;
 }
 .cx-rail>.video-card {
-  width: clamp(302px,40.28vw,360.4px);
-  min-width: 302px;
-  max-width: 360.4px;
-  flex: 0 0 clamp(302px,40.28vw,360.4px);
+  width: clamp(314.08px,41.89vw,374.82px);
+  min-width: 314.08px;
+  max-width: 374.82px;
+  flex: 0 0 clamp(314.08px,41.89vw,374.82px);
   aspect-ratio: 1.95/1;
   scroll-snap-align: start;
 }
@@ -8825,7 +8825,7 @@ html[data-theme="light"] .cinema-view {
 }
 .cx-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill,minmax(302px,1fr));
+  grid-template-columns: repeat(auto-fill,minmax(314.08px,1fr));
   gap: 18px 16px;
 }
 
@@ -8876,9 +8876,9 @@ html[data-theme="light"] .cinema-view {
 
 @media(max-width:650px) {
   .cx-rail>.video-card {
-    width: 302px;
-    min-width: 302px;
-    flex-basis: 302px;
+    width: 314.08px;
+    min-width: 314.08px;
+    flex-basis: 314.08px;
   }
 }
 @media(max-width:700px) {
@@ -8900,4 +8900,38 @@ html[data-theme="light"] .cinema-view {
   .cx-rail {
     scroll-behavior: auto;
   }
+}
+
+/* ========== MyCinema video cards: no glare, single white title, format tag ========== */
+.cx-grid>.video-card {
+  aspect-ratio: 2.115/1;
+}
+.video-card .video-poster::after {
+  background: none;
+}
+.video-card .video-card-details {
+  background: none;
+  padding: 0 13px 12px;
+}
+.video-card .video-card-details strong {
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0,0,0,.7),0 0 10px rgba(0,0,0,.5);
+}
+.video-card .video-format {
+  position: absolute;
+  z-index: 4;
+  top: 9px;
+  right: 10px;
+  padding: 2px 6px;
+  border: 1px solid rgba(255,255,255,.28);
+  border-radius: 999px;
+  background: rgba(0,0,0,.42);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: .6px;
+  pointer-events: none;
 }

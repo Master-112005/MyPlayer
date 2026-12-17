@@ -2119,3 +2119,11 @@ html[data-theme="light"] .edit-filter.active {
   border-color: #111;
   box-shadow: 0 0 0 2px rgba(0,0,0,.45);
 }
+
+/* White theme: arrows and zoom controls stay visible */
+html[data-theme="light"] .viewer-nav,
+html[data-theme="light"] .viewer-zoom { border: 1px solid rgba(0,0,0,.16); background: #fff; color: #1c1c1c; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+html[data-theme="light"] .viewer-nav:hover { background: #e9e9ed; }
+html[data-theme="light"] .viewer-zoom button,
+html[data-theme="light"] .viewer-zoom #viewerZoomLabel { color: #1c1c1c; font-size: 12px; }
+html[data-theme="light"] .viewer-zoom #viewerZoomLabel { font-size: 11px; }
