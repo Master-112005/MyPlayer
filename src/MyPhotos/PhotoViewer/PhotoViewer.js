@@ -91,6 +91,20 @@ const nameWithoutExtension = value => {
   const dot = name.lastIndexOf('.');
   return dot > 0 ? name.slice(0, dot) : name;
 };
+const appConfirmDialog = $('appConfirmDialog');
+function confirmAction({ title = 'Are you sure?', message = '', confirmLabel = 'Delete' } = {}) {
+  if (!appConfirmDialog) return Promise.resolve(false);
+  if (appConfirmDialog.open) appConfirmDialog.close('cancel');
+  $('appConfirmTitle').textContent = title;
+  $('appConfirmMessage').textContent = message;
+  const confirmButton = appConfirmDialog.querySelector('button[value="confirm"]');
+  if (confirmButton) confirmButton.textContent = confirmLabel;
+  appConfirmDialog.returnValue = '';
+  return new Promise(resolve => {
+    appConfirmDialog.addEventListener('close', () => resolve(appConfirmDialog.returnValue === 'confirm'), { once: true });
+    appConfirmDialog.showModal();
+  });
+}
 
 function formatDate(value, withTime = false) {
   if (!value) return '';
@@ -729,6 +743,12 @@ async function trashCurrent() {
     return;
   }
   const path = state.current;
+  const confirmed = await confirmAction({
+    title: 'Delete photo?',
+    message: `“${baseName(path)}” will be moved to the Recycle Bin. You can restore it from there.`,
+    confirmLabel: 'Delete'
+  });
+  if (!confirmed) return;
   const result = await playerApi.trashPhotos([path]);
   if (!Array.isArray(result?.trashed) || !result.trashed.length) {
     showToast('Could not move this photo to the Recycle Bin');
@@ -840,6 +860,7 @@ function wireEvents() {
   });
 
   document.addEventListener('keydown', event => {
+    if (appConfirmDialog.open) return;
     const target = event.target;
     const typing = target instanceof HTMLElement && (target.matches('input, select, textarea') || target.isContentEditable);
     if (typing) {

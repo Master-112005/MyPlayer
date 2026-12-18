@@ -685,6 +685,17 @@
 
     <div class="viewer-toast" id="viewerToast" role="status" aria-live="polite"></div>
   </main>
+  <dialog id="appConfirmDialog" class="playlist-dialog app-confirm-dialog" aria-labelledby="appConfirmTitle">
+    <form method="dialog">
+      <span class="queue-kicker">CONFIRM ACTION</span>
+      <h2 id="appConfirmTitle">Delete photo?</h2>
+      <p class="app-confirm-message" id="appConfirmMessage"></p>
+      <div>
+        <button value="cancel">Cancel</button>
+        <button class="confirm-remove" value="confirm">Delete</button>
+      </div>
+    </form>
+  </dialog>
   <script src="../../utilities/scroll-fade.js"></script>
   <script type="module" src="PhotoViewer.js"></script>
 </body>

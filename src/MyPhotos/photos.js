@@ -31,6 +31,20 @@ const photosConflictModal = $('photosConflictModal');
 const photosConflictTitle = $('photosConflictTitle');
 const photosConflictText = $('photosConflictText');
 const photosConflictStrip = $('photosConflictStrip');
+const appConfirmDialog = $('appConfirmDialog');
+function confirmAction({ title = 'Are you sure?', message = '', confirmLabel = 'Remove' } = {}) {
+  if (!appConfirmDialog) return Promise.resolve(false);
+  if (appConfirmDialog.open) appConfirmDialog.close('cancel');
+  $('appConfirmTitle').textContent = title;
+  $('appConfirmMessage').textContent = message;
+  const confirmButton = appConfirmDialog.querySelector('button[value="confirm"]');
+  if (confirmButton) confirmButton.textContent = confirmLabel;
+  appConfirmDialog.returnValue = '';
+  return new Promise(resolve => {
+    appConfirmDialog.addEventListener('close', () => resolve(appConfirmDialog.returnValue === 'confirm'), { once: true });
+    appConfirmDialog.showModal();
+  });
+}
 
 const FOLDER_KEY = 'photoFolders';
 const SORT_KEY = 'photosSort';
@@ -696,6 +710,7 @@ function renderFolders() {
   }
 
   photoFolderList.replaceChildren();
+  $('photoFolderCount').textContent = String(state.folders.length);
   photoFolderList.hidden = state.folders.length === 0;
   for (const folder of state.folders) {
     const row = document.createElement('div');
@@ -1054,6 +1069,14 @@ async function deleteSelectedPhotos() {
     showToast('Select photos first');
     return;
   }
+  const confirmed = await confirmAction({
+    title: paths.length === 1 ? 'Delete photo?' : `Delete ${paths.length} photos?`,
+    message: paths.length === 1
+      ? 'This photo will be moved to the Recycle Bin. You can restore it from there.'
+      : `These ${paths.length} photos will be moved to the Recycle Bin. You can restore them from there.`,
+    confirmLabel: 'Delete'
+  });
+  if (!confirmed) return;
   state.busy = true;
   syncSelectionUi();
   try {
@@ -1213,6 +1236,12 @@ async function addFolders() {
 }
 
 async function removeFolder(folder) {
+  const confirmed = await confirmAction({
+    title: 'Remove folder?',
+    message: `Remove “${folder}” from MyPhotos? Your photo files will stay on your device.`,
+    confirmLabel: 'Remove'
+  });
+  if (!confirmed) return;
   state.folders = state.folders.filter(item => folderKey(item) !== folderKey(folder));
   saveFolders();
   if (state.folderFilter === folder) state.folderFilter = 'all';
@@ -1410,6 +1439,7 @@ document.addEventListener('click', event => {
 });
 
 document.addEventListener('keydown', event => {
+  if (appConfirmDialog.open) return;
   if (isPhotoDialogOpen() || state.busy) return;
   if (event.key === 'F11') {
     event.preventDefault();

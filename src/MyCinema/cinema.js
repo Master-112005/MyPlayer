@@ -21,6 +21,39 @@ function saveVideoFolders() {
   localStorage.setItem('videoFolders', JSON.stringify(videoFolders));
   localStorage.removeItem('videoFolder');
 }
+const LAST_SEEN_KEY = 'cinemaLastSeen';
+const LAST_SEEN_LIMIT = 5;
+function loadLastSeen() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAST_SEEN_KEY) || '[]');
+    return Array.isArray(saved) ? saved.filter(item => typeof item === 'string' && item).slice(0, LAST_SEEN_LIMIT) : [];
+  } catch { return []; }
+}
+let lastSeen = loadLastSeen();
+function rememberSeen(item) {
+  if (!item?.path) return;
+  const key = folderKey(item.path);
+  lastSeen = [item.path, ...lastSeen.filter(path => folderKey(path) !== key)].slice(0, LAST_SEEN_LIMIT);
+  try { localStorage.setItem(LAST_SEEN_KEY, JSON.stringify(lastSeen)); } catch {}
+}
+function lastSeenItems() {
+  const byPath = new Map(videos.map(item => [folderKey(item.path), item]));
+  return lastSeen.map(path => byPath.get(folderKey(path))).filter(Boolean);
+}
+const appConfirmDialog = $('appConfirmDialog');
+function confirmAction({ title = 'Are you sure?', message = '', confirmLabel = 'Remove' } = {}) {
+  if (!appConfirmDialog) return Promise.resolve(false);
+  if (appConfirmDialog.open) appConfirmDialog.close('cancel');
+  $('appConfirmTitle').textContent = title;
+  $('appConfirmMessage').textContent = message;
+  const confirmButton = appConfirmDialog.querySelector('button[value="confirm"]');
+  if (confirmButton) confirmButton.textContent = confirmLabel;
+  appConfirmDialog.returnValue = '';
+  return new Promise(resolve => {
+    appConfirmDialog.addEventListener('close', () => resolve(appConfirmDialog.returnValue === 'confirm'), { once: true });
+    appConfirmDialog.showModal();
+  });
+}
 const posterCache = new Map();
 const posterTargets = new WeakMap();
 const posterJobs = [];
@@ -133,20 +166,24 @@ const folderOf = item => item.folder || item.path.slice(0, Math.max(item.path.la
 const folderLabel = folder => folder.split(/[\\/]/).filter(Boolean).at(-1) || folder;
 const extensionOf = item => (/\.([a-z0-9]+)$/i.exec(item.filename || item.path) || [])[1]?.toUpperCase() || 'VIDEO';
 const toneOf = item => { let hash = 0; for (const char of item.path) hash = (hash * 31 + char.charCodeAt(0)) >>> 0; return String(hash % 8); };
-const playItem = item => window.player.openVideoWindow(item.path, item.title);
+const playItem = item => {
+  rememberSeen(item);
+  renderVideos();
+  window.player.openVideoWindow(item.path, item.title);
+};
 const playIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M7 4.9c0-1.2 1.3-1.95 2.35-1.35l10.2 6.1a1.6 1.6 0 0 1 0 2.7l-10.2 6.1C8.3 19.05 7 18.3 7 17.1V4.9Z"/></svg>';
 const arrowIcon = direction => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${direction < 0 ? 'm14.5 6-6 6 6 6' : 'm9.5 6 6 6-6 6'}"/></svg>`;
 
 // Large libraries (thousands of files) must not build every card in one long
 // task. The first batch is created immediately; the rest follow in idle slices
 // and are abandoned if a newer render starts.
-function appendCardsInChunks(container, items, token, first = 36, chunk = 60) {
+function appendCardsInChunks(container, items, token, first = 36, chunk = 60, cardOptions = {}) {
   let index = 0;
   const step = count => {
     if (token !== renderToken) return;
     const fragment = document.createDocumentFragment();
     const end = Math.min(items.length, index + count);
-    for (; index < end; index++) fragment.append(createVideoCard(items[index], index));
+    for (; index < end; index++) fragment.append(createVideoCard(items[index], index, cardOptions));
     container.append(fragment);
     if (index < items.length) {
       const next = () => step(chunk);
@@ -157,7 +194,7 @@ function appendCardsInChunks(container, items, token, first = 36, chunk = 60) {
   step(first);
 }
 
-function createVideoCard(item, index = 0) {
+function createVideoCard(item, index = 0, options = {}) {
   const card = document.createElement('button');
   card.className = 'video-card';
   card.dataset.tone = String(index % 8);
@@ -188,8 +225,35 @@ function createVideoCard(item, index = 0) {
   format.textContent = extensionOf(item);
   format.setAttribute('aria-hidden', 'true');
   card.append(poster, details, format);
+  if (options.showProgress) {
+    const progress = document.createElement('span');
+    progress.className = 'video-progress';
+    progress.dataset.resumePath = item.path;
+    progress.setAttribute('aria-hidden', 'true');
+    progress.hidden = true;
+    progress.innerHTML = '<span></span>';
+    card.append(progress);
+  }
   card.addEventListener('click', () => playItem(item));
   return card;
+}
+async function refreshProgressBars(container = videoGrid) {
+  const bars = [...container.querySelectorAll('.video-progress')];
+  await Promise.all(bars.map(async bar => {
+    let saved = null;
+    try { saved = await window.player.getVideoResume(bar.dataset.resumePath); } catch {}
+    if (!bar.isConnected) return;
+    const duration = Number(saved?.duration);
+    const position = Number(saved?.position);
+    const ratio = duration > 0 && position >= 10 && position < duration - 10 ? Math.min(1, position / duration) : 0;
+    if (ratio > 0) {
+      bar.style.setProperty('--video-progress', `${(ratio * 100).toFixed(2)}%`);
+      bar.hidden = false;
+    } else {
+      bar.hidden = true;
+      bar.style.removeProperty('--video-progress');
+    }
+  }));
 }
 
 function createFilterBar(folderMap, visibleCount) {
@@ -222,7 +286,7 @@ function createFilterBar(folderMap, visibleCount) {
   return bar;
 }
 
-function createShelf(folder, items, token) {
+function createShelf(folder, items, token, options = {}) {
   const shelf = document.createElement('section');
   shelf.className = 'cx-shelf';
   const head = document.createElement('div');
@@ -230,10 +294,10 @@ function createShelf(folder, items, token) {
   const titles = document.createElement('div');
   titles.className = 'cx-shelf-title';
   const name = document.createElement('h2');
-  name.textContent = folderLabel(folder);
+  name.textContent = options.title || folderLabel(folder);
   const location = document.createElement('p');
-  location.textContent = folder;
-  location.title = folder;
+  location.textContent = options.subtitle ?? folder;
+  if (!options.subtitle) location.title = folder;
   titles.append(name, location);
   const tools = document.createElement('div');
   tools.className = 'cx-shelf-tools';
@@ -245,7 +309,7 @@ function createShelf(folder, items, token) {
   const rail = document.createElement('div');
   rail.className = 'cx-rail';
   rail.tabIndex = 0;
-  rail.setAttribute('aria-label', `Videos in ${folder}`);
+  rail.setAttribute('aria-label', options.ariaLabel || `Videos in ${folder}`);
   const arrows = [-1, 1].map(direction => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -265,7 +329,7 @@ function createShelf(folder, items, token) {
     tools.classList.toggle('no-scroll', rail.scrollWidth <= rail.clientWidth + 2);
   };
   rail.addEventListener('scroll', refresh, { passive: true });
-  appendCardsInChunks(rail, items, token);
+  appendCardsInChunks(rail, items, token, 36, 60, { showProgress: Boolean(options.showProgress) });
   wrap.append(rail);
   shelf.append(head, wrap);
   requestAnimationFrame(refresh);
@@ -305,6 +369,17 @@ function renderVideos() {
       section.append(heading, grid);
       videoGrid.append(section);
     } else {
+      const recent = lastSeenItems();
+      if (recent.length) {
+        const shelf = createShelf('last-seen', recent, token, {
+          title: 'Last seen',
+          subtitle: 'Recently watched',
+          ariaLabel: 'Last seen videos',
+          showProgress: true
+        });
+        videoGrid.append(shelf);
+        void refreshProgressBars(shelf);
+      }
       for (const [folder, items] of sortedFolders) videoGrid.append(createShelf(folder, items, token));
     }
   }
@@ -350,6 +425,7 @@ async function scanConfiguredFolders() {
 
 function renderVideoFolderSettings() {
   const list = $('videoFolderList');
+  $('videoFolderCount').textContent = String(videoFolders.length);
   list.replaceChildren();
   list.hidden = videoFolders.length === 0;
   for (const folder of videoFolders) {
@@ -365,6 +441,12 @@ function renderVideoFolderSettings() {
     remove.textContent = 'Remove';
     remove.setAttribute('aria-label', `Remove ${folder} from MyCinema`);
     remove.addEventListener('click', async () => {
+      const confirmed = await confirmAction({
+        title: 'Remove folder?',
+        message: `Remove “${folder}” from MyCinema? The video files will stay on your device.`,
+        confirmLabel: 'Remove'
+      });
+      if (!confirmed) return;
       videoFolders = videoFolders.filter(item => folderKey(item) !== folderKey(folder));
       saveVideoFolders();
       renderVideoFolderSettings();
@@ -486,6 +568,7 @@ window.player.onWindowFullscreenChanged(applyCinemaFullscreen);
 window.player.getWindowFullscreen().then(applyCinemaFullscreen).catch(() => {});
 
 document.addEventListener('keydown', event => {
+  if (appConfirmDialog.open) return;
   if (event.key === 'F11') {
     event.preventDefault();
     void toggleCinemaFullscreen();
@@ -507,6 +590,7 @@ window.addEventListener('focus', () => {
   cinemaView.classList.remove('cinema-idle');
   posterSuspended = false;
   startPosterJobs();
+  void refreshProgressBars();
 });
 
 const mode = new URLSearchParams(location.search).get('app') === 'cinema' ? 'cinema' : 'music';

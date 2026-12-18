@@ -1,5 +1,5 @@
 (() => {
-  const selector = '.home-shortcuts, .queue-list, .mini-queue-list, .home-settings, .video-grid, .playlist-choices, .track-menu, .photos-library';
+  const selector = '.home-shortcuts, .queue-list, .mini-queue-list, .home-settings, .video-grid, .playlist-choices, .track-menu, .photos-library, .video-folder-list, .photo-folder-list';
   document.querySelectorAll(selector).forEach(element => {
     let frame = 0;
     const update = () => {

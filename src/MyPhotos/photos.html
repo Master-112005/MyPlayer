@@ -70,7 +70,7 @@
         <details class="photos-settings-group" id="photoFoldersGroup">
           <summary class="photos-settings-row">
             <span class="settings-icon"><svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3.5 6.25V8h4.63c.2 0 .39-.08.53-.22l1.53-1.53-1.53-1.53a.75.75 0 0 0-.53-.22H5.25c-.97 0-1.75.78-1.75 1.75Zm-1.5 0C2 4.45 3.46 3 5.25 3h2.88c.6 0 1.17.24 1.59.66l1.84 1.84h7.19c1.8 0 3.25 1.46 3.25 3.25v9c0 1.8-1.46 3.25-3.25 3.25H5.25A3.25 3.25 0 0 1 2 17.75V6.25ZM3.5 9.5v8.25c0 .97.78 1.75 1.75 1.75h13.5c.97 0 1.75-.78 1.75-1.75v-9c0-.97-.78-1.75-1.75-1.75h-7.19L9.72 8.84c-.42.42-1 .66-1.6.66H3.5Z"/></svg></span>
-            <span><strong>Photo folders</strong><small>Add folders or an Apple Photos library</small></span>
+            <span><strong>Photo folders</strong><small>Add folders or an Apple Photos library</small></span><span class="settings-folder-count" id="photoFolderCount">0</span>
             <span class="settings-chevron"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M4.22 8.47c.3-.3.77-.3 1.06 0L12 15.19l6.72-6.72a.75.75 0 1 1 1.06 1.06l-7.25 7.25c-.3.3-.77.3-1.06 0L4.22 9.53a.75.75 0 0 1 0-1.06Z"/></svg></span>
           </summary>
           <button class="settings-action photos-folder-add-action" id="photoFolderButton" type="button">Add folders</button>
@@ -90,10 +90,6 @@
           <span class="settings-icon"><svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M21 6.25C21 4.45 19.54 3 17.75 3H6.25A3.25 3.25 0 0 0 3 6.25v11.5C3 19.55 4.45 21 6.25 21h4.91l.36-1.42.02-.08H6.25c-.2 0-.4-.04-.58-.1l5.8-5.69.09-.07c.29-.2.7-.19.96.07l2.08 2.04 1.06-1.06-2.09-2.05-.13-.11a2.25 2.25 0 0 0-3.01.11l-5.83 5.7c-.06-.18-.1-.38-.1-.6V6.26c0-.97.78-1.75 1.75-1.75h11.5c.97 0 1.75.78 1.75 1.75v4.98c.48-.19 1-.26 1.5-.22V6.25Zm-3.5 2.5a2.25 2.25 0 1 0-4.5 0 2.25 2.25 0 0 0 4.5 0Zm-3 0a.75.75 0 1 1 1.5 0 .75.75 0 0 1-1.5 0Zm4.6 3.92-5.9 5.9c-.35.34-.6.78-.71 1.25l-.46 1.83c-.2.8.52 1.52 1.32 1.32l1.83-.46c.47-.12.9-.36 1.25-.7l5.9-5.9a2.29 2.29 0 0 0-3.23-3.24Z"/></svg></span>
           <span><strong>Windows photo app</strong><small>Set MyPhotos as your default photo viewer</small></span>
           <button class="settings-action" id="photoDefaultApps">Open</button>
-        </div>
-        <div class="photos-formats">
-          <strong>Every photo format</strong>
-          <small>JPG · PNG · GIF · WebP · AVIF · BMP · ICO · SVG · TIFF · HEIC/HEIF · DNG · Apple ProRAW · CR2/CR3 · NEF · ARW · ORF · RW2 · RAF · PEF · SRW and more. Apple Photos libraries are read from their originals folder.</small>
         </div>
         <details class="about-group" id="aboutGroup">
           <summary class="photos-settings-row about-summary">
@@ -148,7 +144,7 @@
           <span id="photosTransferCount">0 of 0</span>
         </div>
         <div class="photos-progress-track" id="photosTransferTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="photosTransferBar"></span></div>
-        <small id="photosTransferName">Preparing…</small>
+        <small id="photosTransferName">Preparingâ€¦</small>
       </div>
     </div>
 
@@ -170,6 +166,17 @@
       </div>
     </div>
   </main>
+  <dialog id="appConfirmDialog" class="playlist-dialog app-confirm-dialog" aria-labelledby="appConfirmTitle">
+    <form method="dialog">
+      <span class="queue-kicker">CONFIRM ACTION</span>
+      <h2 id="appConfirmTitle">Remove folder?</h2>
+      <p class="app-confirm-message" id="appConfirmMessage"></p>
+      <div>
+        <button value="cancel">Cancel</button>
+        <button class="confirm-remove" value="confirm">Remove</button>
+      </div>
+    </form>
+  </dialog>
   <script src="../utilities/scroll-fade.js"></script>
   <script src="../utilities/about.js"></script>
   <script type="module" src="photos.js"></script>

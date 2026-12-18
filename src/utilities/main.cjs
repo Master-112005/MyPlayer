@@ -1603,7 +1603,9 @@ ipcMain.handle('open-video-window', async (event, filePath, title) => {
   return createVideoWindow(filePath, typeof title === 'string' ? title.slice(0, 180) : path.basename(filePath));
 });
 ipcMain.handle('video-resume-get', async (event, filePath) => {
-  if (!videoWindow || event.sender !== videoWindow.webContents || !validVideoPath(filePath)) return null;
+  const fromMain = mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
+  const fromVideo = videoWindow && !videoWindow.isDestroyed() && event.sender === videoWindow.webContents;
+  if ((!fromMain && !fromVideo) || !validVideoPath(filePath)) return null;
   const entries = await getVideoResumeEntries();
   return entries.get(path.resolve(filePath).toLocaleLowerCase()) || null;
 });

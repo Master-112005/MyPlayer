@@ -3093,13 +3093,15 @@ input[type=range]:focus::-webkit-slider-thumb {
 #trackCount {
   flex: none;
 }
-#confirmationMessage {
+#confirmationMessage,
+.app-confirm-message {
   margin: 0;
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
 }
-#confirmationDialog .confirm-remove {
+#confirmationDialog .confirm-remove,
+.app-confirm-dialog .confirm-remove {
   background: var(--ui-fill-55);
   color: var(--ui-text-18);
 }
@@ -4508,14 +4510,21 @@ html[data-app-mode="cinema"] .startup-splash {
     transition: none;
   }
 }
-.video-folder-list {
+.video-folder-list,
+.photo-folder-list {
   max-height: 132px;
   display: flex;
   flex-direction: column;
   gap: 5px;
-  overflow: auto;
-  padding: 1px 2px;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--ui-line-4);
+  border-radius: 13px;
   scrollbar-width: none;
+}
+.video-folder-list[hidden],
+.photo-folder-list[hidden] {
+  display: none;
 }
 .cinema-settings {
   max-height: min(72vh,460px);
@@ -4525,10 +4534,8 @@ html[data-app-mode="cinema"] .startup-splash {
 .cinema-settings::-webkit-scrollbar {
   display: none;
 }
-.video-folder-list::-webkit-scrollbar {
-  display: none;
-}
-.video-folder-list[hidden] {
+.video-folder-list::-webkit-scrollbar,
+.photo-folder-list::-webkit-scrollbar {
   display: none;
 }
 .video-folder-row {
@@ -6834,9 +6841,7 @@ dialog::backdrop {
   background: linear-gradient(145deg,var(--ui-fill-1),var(--ui-fill-5));
 }
 .photos-settings-row+.photos-settings-row,
-.photos-settings-row+.photos-formats,
-.photos-settings-group+.photos-settings-row,
-.photos-settings-group+.photos-formats {
+.photos-settings-group+.photos-settings-row {
   margin-top: 8px;
 }
 .photos-settings-row>span:nth-child(2) {
@@ -6859,6 +6864,20 @@ dialog::backdrop {
   width: 34px;
   height: 34px;
   flex: none;
+}
+.settings-folder-count {
+  flex: none;
+  min-width: 22px;
+  padding: 4px 7px;
+  border: 1px solid var(--ui-line-13);
+  border-radius: 999px;
+  background: var(--ui-fill-11);
+  color: var(--ui-text-42);
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .settings-chevron {
   flex: none;
@@ -6885,11 +6904,6 @@ dialog::backdrop {
 }
 .photos-folder-options {
   margin-top: 8px;
-}
-.photo-folder-list {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
 }
 .photo-folder-item {
   display: flex;
@@ -6952,24 +6966,6 @@ dialog::backdrop {
 }
 .photos-interval .app-select-button {
   color: var(--ink);
-}
-.photos-formats {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 12px;
-  border: 1px solid var(--ui-line-38);
-  border-radius: 15px;
-  background: var(--ui-fill-5);
-}
-.photos-formats strong {
-  font-size: 10px;
-  font-weight: 620;
-}
-.photos-formats small {
-  font-size: 9px;
-  line-height: 1.5;
-  color: var(--muted);
 }
 .photos-toolbar {
   flex: none;
@@ -8814,14 +8810,14 @@ html[data-theme="light"] .cinema-view {
 
 /* Shelves */
 .cx-shelf {
-  margin: 0 0 28px;
+  margin: 0 0 16px;
 }
 .cx-shelf-head {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 14px;
-  margin: 0 2px 12px;
+  margin: 0 2px 8px;
 }
 .cx-shelf-title {
   min-width: 0;
@@ -8903,8 +8899,8 @@ html[data-theme="light"] .cinema-view {
 }
 .cx-rail {
   display: flex;
-  gap: 16px;
-  padding: 6px 2px 12px;
+  gap: 12px;
+  padding: 4px 2px 6px;
   overflow-x: auto;
   scroll-snap-type: x proximity;
   scroll-behavior: smooth;
@@ -8925,7 +8921,7 @@ html[data-theme="light"] .cinema-view {
 
 /* Browse grid (search results and single-folder view) */
 .cx-results-title {
-  margin: 0 2px 14px;
+  margin: 0 2px 10px;
   font-size: 18px;
   font-weight: 680;
   letter-spacing: -.025em;
@@ -8933,7 +8929,7 @@ html[data-theme="light"] .cinema-view {
 .cx-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill,minmax(314.08px,1fr));
-  gap: 18px 16px;
+  gap: 12px;
 }
 
 /* Empty state */
@@ -9023,6 +9019,27 @@ html[data-theme="light"] .cinema-view {
 .video-card .video-card-details strong {
   color: #fff;
   text-shadow: 0 1px 3px rgba(0,0,0,.7),0 0 10px rgba(0,0,0,.5);
+}
+.video-progress {
+  position: absolute;
+  z-index: 6;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  overflow: hidden;
+  background: color-mix(in srgb, currentColor 24%, transparent);
+  pointer-events: none;
+}
+.video-progress[hidden] {
+  display: none;
+}
+.video-progress>span {
+  display: block;
+  width: var(--video-progress,0%);
+  height: 100%;
+  border-radius: 999px;
+  background: currentColor;
 }
 .video-card .video-format {
   position: absolute;
