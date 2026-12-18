@@ -5177,6 +5177,20 @@ input[type=range]:focus::-webkit-slider-thumb {
 .scroll-edge-fade.scroll-fade-bottom {
   --scroll-fade-bottom: 24px;
 }
+/* Horizontal folder/filter strips (MyPhotos chips, MyCinema chips) fade at
+   whichever side still has more items to scroll toward. */
+.scroll-x-fade-left {
+  -webkit-mask-image: linear-gradient(90deg,transparent 0,#000 var(--scroll-fade-side,28px));
+  mask-image: linear-gradient(90deg,transparent 0,#000 var(--scroll-fade-side,28px));
+}
+.scroll-x-fade-right {
+  -webkit-mask-image: linear-gradient(90deg,#000 calc(100% - var(--scroll-fade-side,28px)),transparent);
+  mask-image: linear-gradient(90deg,#000 calc(100% - var(--scroll-fade-side,28px)),transparent);
+}
+.scroll-x-fade-left.scroll-x-fade-right {
+  -webkit-mask-image: linear-gradient(90deg,transparent 0,#000 var(--scroll-fade-side,28px),#000 calc(100% - var(--scroll-fade-side,28px)),transparent);
+  mask-image: linear-gradient(90deg,transparent 0,#000 var(--scroll-fade-side,28px),#000 calc(100% - var(--scroll-fade-side,28px)),transparent);
+}
 .home-shortcuts:not(.scroll-edge-fade) {
   -webkit-mask-image: none;
   mask-image: none;
