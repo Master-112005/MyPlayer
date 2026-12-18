@@ -6484,7 +6484,8 @@ dialog::backdrop {
     animation: none;
   }
 }
-.playlist-card .playlist-cover {
+.playlist-card .playlist-cover,
+.home-card.poster-card .playlist-cover {
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -6496,7 +6497,8 @@ dialog::backdrop {
   background: repeating-radial-gradient(circle at 78% 18%,rgba(255,255,255,.16) 0 1px,transparent 1px 15px);
   opacity: .32;
 }
-.playlist-card:after {
+.playlist-card:after,
+.home-card.poster-card:after {
   content: "";
   position: absolute;
   inset: 0;
@@ -6505,7 +6507,9 @@ dialog::backdrop {
   pointer-events: none;
 }
 .playlist-card>strong,
-.playlist-card>small {
+.playlist-card>small,
+.home-card.poster-card>strong,
+.home-card.poster-card>small {
   position: relative;
   z-index: 1;
   text-shadow: 0 1px 10px var(--ui-glow-4);
@@ -6543,6 +6547,93 @@ dialog::backdrop {
 }
 .cover-mono {
   background: radial-gradient(circle at 74% 22%,var(--ui-fill-147) 0,transparent 38%),radial-gradient(circle at 24% 78%,var(--ui-fill-148) 0,transparent 52%),linear-gradient(155deg,var(--ui-fill-100),var(--ui-fill-99) 58%,var(--ui-fill-149));
+}
+/* Special built-in posters for the All Songs and Favourites shortcuts. */
+.home-card.poster-card {
+  border-color: var(--ui-line-3);
+  background: linear-gradient(150deg,#0f172a,#155e75 62%,#0e7490);
+}
+.home-card.poster-card:hover {
+  border-color: rgba(255,255,255,.4);
+  background: linear-gradient(150deg,#111c33,#0e7490 62%,#0891b2);
+}
+.home-card.poster-card .playlist-cover:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.cover-all-songs {
+  background:
+    radial-gradient(circle at 18% 20%,#fbbf24 0,transparent 42%),
+    radial-gradient(circle at 82% 16%,#f472b6 0,transparent 40%),
+    radial-gradient(circle at 72% 82%,#22d3ee 0,transparent 46%),
+    radial-gradient(circle at 24% 78%,#a78bfa 0,transparent 48%),
+    conic-gradient(from 210deg at 55% 45%,#f97316,#ec4899,#8b5cf6,#06b6d4,#facc15,#f97316);
+}
+.cover-all-songs:before {
+  background:
+    repeating-linear-gradient(118deg,rgba(255,255,255,.16) 0 1px,transparent 1px 15px),
+    repeating-radial-gradient(circle at 50% 50%,rgba(255,255,255,.14) 0 1px,transparent 1px 18px);
+  opacity: .6;
+}
+.cover-favorites {
+  background:
+    radial-gradient(circle at 12% 16%,rgba(255,255,255,.55) 0,transparent 38%),
+    linear-gradient(150deg,#f8eedb,#f0dfc0 58%,#e6cda4);
+}
+.cover-favorites:before {
+  background:
+    repeating-linear-gradient(118deg,rgba(146,104,58,.07) 0 1px,transparent 1px 16px),
+    radial-gradient(circle at 20% 80%,rgba(146,104,58,.1) 0 1px,transparent 2px);
+  opacity: .9;
+}
+.cover-favorites:after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 50%;
+  width: 64%;
+  height: 94%;
+  transform: translateY(-50%);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 50 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='1' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23ff97ba'/%3E%3Cstop offset='.52' stop-color='%23fb4d8a'/%3E%3Cstop offset='1' stop-color='%23d61f2c'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M50 22C42 6 22 0 10 12C-2 24 2 44 14 58C24 70 38 82 50 94Z' fill='url(%23g)'/%3E%3C/svg%3E") right center/auto 100% no-repeat;
+  filter: drop-shadow(0 6px 14px rgba(190,18,60,.3));
+  pointer-events: none;
+}
+.home-card.poster-card .home-card-icon {
+  z-index: 1;
+  width: 46px;
+  height: 46px;
+  border-color: rgba(255,255,255,.3);
+  background: rgba(255,255,255,.14);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.28),0 6px 18px rgba(0,0,0,.28);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: #fff;
+}
+.home-card.poster-card .home-card-icon svg {
+  width: 26px;
+  height: 26px;
+}
+.home-card.poster-card.favorites-card .home-card-icon {
+  border-color: rgba(255,255,255,.45);
+  background: linear-gradient(145deg,#ff97ba,#fb4d8a 52%,#d61f2c);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.3),0 6px 18px rgba(190,18,60,.28);
+  color: #fff;
+}
+.home-card.poster-card.all-songs-card .home-card-icon {
+  top: 8px;
+  left: 8px;
+  width: 56px;
+  height: 56px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  font-size: 32.4px;
+  color: #fff;
+  text-shadow: 0 4px 16px rgba(0,0,0,.35);
 }
 .recommendations-toggle {
   width: 27px;
@@ -8479,12 +8570,14 @@ html[data-theme="light"] .photo-card,
 html[data-theme="light"] .photo-fav-toggle,
 html[data-theme="light"] .photo-badge,
 html[data-theme="light"] .photo-select-check,
-html[data-theme="light"] .home-card.playlist-card:has(.playlist-cover) {
+html[data-theme="light"] .home-card.playlist-card:has(.playlist-cover),
+html[data-theme="light"] .home-card.poster-card {
   --ink: #f9f9f9;
   --muted: rgba(242,242,242,.72);
   --faint: rgba(242,242,242,.55);
 }
-html[data-theme="light"] .home-card.playlist-card:has(.playlist-cover) {
+html[data-theme="light"] .home-card.playlist-card:has(.playlist-cover),
+html[data-theme="light"] .home-card.poster-card {
   color: #fff;
 }
 html[data-theme="light"] .artwork-wrap>.mode-toggle {

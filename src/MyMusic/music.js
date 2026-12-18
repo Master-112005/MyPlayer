@@ -638,10 +638,19 @@ const playlistCovers = [
   { key: 'gold', label: 'Gold' },
   { key: 'mono', label: 'Mono' }
 ];
+function defaultPlaylistCoverKey(playlist) {
+  // Every playlist gets one of the eight built-in posters automatically. The
+  // id keeps the pick stable between launches, while new playlists naturally
+  // spread across the whole set instead of all sharing the first cover.
+  const seed = `${playlist?.id || ''}\u0001${playlist?.name || ''}`;
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  return playlistCovers[hash % playlistCovers.length].key;
+}
 function playlistCoverKey(playlist) {
   const cover = String(playlist?.cover || '');
-  // No cover is the default; playlists only get one when the user picks it.
-  return playlistCovers.some(item => item.key === cover) ? cover : '';
+  // A saved choice wins; anything else falls back to the playlist's poster.
+  return playlistCovers.some(item => item.key === cover) ? cover : defaultPlaylistCoverKey(playlist);
 }
 function renderPlaylists() {
   // The counters are cheap and always stay current.
@@ -665,19 +674,10 @@ function renderPlaylistGrid() {
   for (const playlist of playlists) {
     const card = document.createElement('button');
     card.className = 'home-card playlist-card'; card.type = 'button';
-    const coverKey = playlistCoverKey(playlist);
-    if (coverKey) {
-      const cover = document.createElement('span');
-      cover.className = `playlist-cover cover-${coverKey}`;
-      cover.setAttribute('aria-hidden', 'true');
-      card.append(cover);
-    } else {
-      const icon = document.createElement('span');
-      icon.className = 'home-card-icon';
-      icon.setAttribute('aria-hidden', 'true');
-      icon.textContent = String.fromCharCode(9835);
-      card.append(icon);
-    }
+    const cover = document.createElement('span');
+    cover.className = `playlist-cover cover-${playlistCoverKey(playlist)}`;
+    cover.setAttribute('aria-hidden', 'true');
+    card.append(cover);
     const name = document.createElement('strong'); name.textContent = playlist.name;
     const count = document.createElement('small'); count.textContent = `${playlist.tracks.length} ${playlist.tracks.length === 1 ? 'song' : 'songs'}`;
     card.append(name, count); card.addEventListener('click', () => showHome('playlist', playlist.id)); cards.append(card);
@@ -2237,7 +2237,8 @@ ui.cancelPlaylist.addEventListener('click', () => ui.playlistDialog.close());
 ui.cancelAddPlaylist.addEventListener('click', () => ui.addPlaylistDialog.close());
 ui.playlistForm.addEventListener('submit', event => {
   event.preventDefault(); const name = ui.playlistName.value.trim(); if (!name) return;
-  const playlist = { id: crypto.randomUUID(), name, tracks: [] }; playlists.push(playlist); savePlaylists(); ui.playlistDialog.close(); showHome('playlist', playlist.id);
+  const id = crypto.randomUUID();
+  const playlist = { id, name, tracks: [], cover: defaultPlaylistCoverKey({ id, name }) }; playlists.push(playlist); savePlaylists(); ui.playlistDialog.close(); showHome('playlist', playlist.id);
 });
 ui.addPlaylistForm.addEventListener('submit', event => {
   event.preventDefault();
@@ -2528,13 +2529,9 @@ ui.playlistCoverGrid.addEventListener('click', event => {
   const playlist = currentMenuPlaylist();
   if (!swatch || !playlist) return;
   const active = playlistCoverKey(playlist);
-  if (active === swatch.dataset.cover) {
-    delete playlist.cover;
-    showToast('Cover removed', 1500);
-  } else {
-    playlist.cover = swatch.dataset.cover;
-    showToast('Cover updated', 1500);
-  }
+  if (active === swatch.dataset.cover) return;
+  playlist.cover = swatch.dataset.cover;
+  showToast('Cover updated', 1500);
   savePlaylists();
   syncPlaylistMenuCovers(playlist);
   renderPlaylists();
