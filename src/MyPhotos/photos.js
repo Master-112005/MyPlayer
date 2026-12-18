@@ -20,6 +20,7 @@ const photosSelectActions = $('photosSelectActions');
 const photosAddButton = $('photosAddButton');
 const photosAddMenu = $('photosAddMenu');
 const photosDeleteButton = $('photosDeleteButton');
+const photosShareButton = $('photosShareButton');
 const photosTransferModal = $('photosTransferModal');
 const photosTransferTitle = $('photosTransferTitle');
 const photosTransferCount = $('photosTransferCount');
@@ -74,6 +75,7 @@ const thumbTargets = new WeakMap();
 let activeThumbJobs = 0;
 const THUMB_IDLE = 5;
 let toastTimer;
+let sharingPhotos = false;
 let searchTimer;
 let scrollIdleTimer = 0;
 let scrolling = false;
@@ -156,6 +158,11 @@ function showToast(message) {
   toast.classList.add('visible');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove('visible'), 2600);
+}
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  $('photosToast').classList.remove('visible');
 }
 
 function photoDate(photo) {
@@ -765,6 +772,12 @@ function syncSelectionUi() {
   const count = state.selected.size;
   photosAddButton.disabled = state.busy || count === 0;
   photosDeleteButton.disabled = state.busy || count === 0;
+  photosShareButton.disabled = state.busy || count === 0;
+  const shareLabel = count
+    ? `Share ${count} selected ${count === 1 ? 'photo' : 'photos'}`
+    : 'Share selected photos';
+  photosShareButton.title = shareLabel;
+  photosShareButton.setAttribute('aria-label', shareLabel);
   photosSelectButton.disabled = state.busy;
   const deleteLabel = count
     ? `Move ${count} selected ${count === 1 ? 'photo' : 'photos'} to the Recycle Bin`
@@ -1002,6 +1015,36 @@ function applyTransferResults({ destination, items }) {
   renderFolders();
   renderGrid({ preserveScroll: true });
   syncSelectionUi();
+}
+
+async function shareSelectedPhotos() {
+  if (sharingPhotos) return;
+  const paths = selectedPaths();
+  if (!paths.length) {
+    showToast('Select photos first');
+    return;
+  }
+  sharingPhotos = true;
+  photosShareButton.disabled = true;
+  showToast(paths.length === 1 ? 'Opening Windows share…' : `Sharing ${pluralize(paths.length, 'photo')}…`);
+  try {
+    const result = await playerApi.sharePhotos(paths);
+    if (result?.ok) {
+      if (result.missing) showToast(`${result.missing} ${result.missing === 1 ? 'photo was' : 'photos were'} no longer found and left out`);
+      else hideToast();
+    } else if (!result?.count) {
+      showToast(paths.length === 1 ? 'That photo is no longer available' : 'Those photos are no longer available');
+    } else if (result.copied) {
+      showToast(`Share is unavailable · ${pluralize(result.count, 'photo')} copied, press Ctrl+V in any app to paste`);
+    } else {
+      showToast('Could not open Windows share');
+    }
+  } catch {
+    showToast('Could not open Windows share');
+  } finally {
+    sharingPhotos = false;
+    syncSelectionUi();
+  }
 }
 
 async function deleteSelectedPhotos() {
@@ -1331,6 +1374,7 @@ $('photoDefaultApps').addEventListener('click', async () => {
 photoSlideshowTop.addEventListener('click', openSlideshow);
 photosSelectButton.addEventListener('click', () => setSelectMode(!state.selectMode));
 photosDeleteButton.addEventListener('click', () => void deleteSelectedPhotos());
+photosShareButton.addEventListener('click', () => void shareSelectedPhotos());
 photosAddButton.addEventListener('click', event => {
   event.stopPropagation();
   const open = photosAddMenu.classList.contains('hidden');

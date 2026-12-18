@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
+const { shareFiles, cancelActiveShare } = require('./share.cjs');
 const sourceRoot = path.resolve(__dirname, '..');
 const projectRoot = path.resolve(sourceRoot, '..');
 const audioExtensions = new Set(['.mp3', '.m4a', '.aac', '.wav', '.flac', '.ogg', '.opus', '.wma', '.aiff', '.aif']);
@@ -1315,6 +1316,30 @@ ipcMain.handle('photo-reveal', (event, filePath) => {
   if (!validPhotoPath(filePath)) return false;
   try { shell.showItemInFolder(filePath); return true; } catch { return false; }
 });
+ipcMain.handle('photo-share', async (event, paths) => {
+  const fromMain = event.sender === mainWindow?.webContents;
+  const fromViewer = event.sender === photoWindow?.webContents;
+  if (!fromMain && !fromViewer) return { ok: false, count: 0, reason: 'denied' };
+  if (process.platform !== 'win32') return { ok: false, count: 0, reason: 'unsupported' };
+  const requested = [...new Set((Array.isArray(paths) ? paths : [paths]).filter(validPhotoPath))];
+  const files = [];
+  for (const filePath of requested) {
+    if (await photoFileExists(filePath)) files.push(filePath);
+  }
+  if (!files.length) return { ok: false, count: 0, reason: 'no-files' };
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  let anchor = { x: 200, y: 200 };
+  if (owner && !owner.isDestroyed()) {
+    const bounds = owner.getBounds();
+    anchor = screen.dipToScreenPoint({
+      x: Math.round(bounds.x + bounds.width / 2),
+      y: Math.round(bounds.y + bounds.height / 3)
+    });
+  }
+  const title = files.length === 1 ? path.basename(files[0]) : `${files.length} photos`;
+  const result = await shareFiles({ files, anchor, title });
+  return { ...result, count: files.length, missing: requested.length - files.length };
+});
 ipcMain.handle('photo-trash', async (event, paths) => {
   if (event.sender !== mainWindow?.webContents && event.sender !== photoWindow?.webContents) {
     return { trashed: [], failed: [] };
@@ -2051,6 +2076,7 @@ app.whenReady().then(async () => {
   setupAutoUpdater();
 });
 app.on('before-quit', () => {
+  cancelActiveShare();
   musicFolderWatcher?.close();
   clearTimeout(musicFolderWatchTimer);
   closePhotoFolderWatchers();

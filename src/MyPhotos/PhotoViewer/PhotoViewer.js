@@ -31,6 +31,7 @@ const editHint = $('editHint');
 const fullscreenButton = $('fullscreenButton');
 const favoriteButton = $('favoriteButton');
 const deleteButton = $('deleteButton');
+const shareButton = $('shareButton');
 
 const DIRECT_EXTENSIONS = new Set(['.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.gif', '.webp', '.avif', '.bmp', '.ico', '.svg']);
 const FAVORITES_KEY = 'photoFavorites';
@@ -119,6 +120,11 @@ function showToast(message) {
   toast.classList.add('visible');
   clearTimeout(state.toastTimer);
   state.toastTimer = setTimeout(() => toast.classList.remove('visible'), 2800);
+}
+
+function hideToast() {
+  clearTimeout(state.toastTimer);
+  $('viewerToast').classList.remove('visible');
 }
 
 function formatLabel(path) {
@@ -684,6 +690,35 @@ function toggleFavorite() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Sharing through the Windows share sheet                            */
+/* ------------------------------------------------------------------ */
+
+let sharing = false;
+
+async function shareCurrent() {
+  if (!state.current || sharing) return;
+  if (isEditing()) {
+    showToast('Save or discard your edit before sharing');
+    return;
+  }
+  sharing = true;
+  shareButton.disabled = true;
+  showToast('Opening Windows share…');
+  try {
+    const result = await playerApi.sharePhotos([state.current]);
+    if (result?.ok) hideToast();
+    else if (!result?.count) showToast('This photo is no longer available');
+    else if (result.copied) showToast('Share is unavailable · photo copied, press Ctrl+V in any app to paste');
+    else showToast('Could not open Windows share');
+  } catch {
+    showToast('Could not open Windows share');
+  } finally {
+    sharing = false;
+    shareButton.disabled = false;
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Deleting to the Recycle Bin                                        */
 /* ------------------------------------------------------------------ */
 
@@ -745,6 +780,7 @@ function wireEvents() {
   fullscreenButton.addEventListener('click', toggleFullscreen);
   favoriteButton.addEventListener('click', toggleFavorite);
   deleteButton.addEventListener('click', () => void trashCurrent());
+  shareButton.addEventListener('click', () => void shareCurrent());
   infoButton.addEventListener('click', () => toggleInfo());
   editButton.addEventListener('click', () => editor?.toggle());
   rotateButton.addEventListener('click', event => rotatePhoto(event.shiftKey ? 'left' : 'right'));
@@ -812,6 +848,11 @@ function wireEvents() {
     }
     if (isEditing()) {
       if (event.key === 'Escape') { event.preventDefault(); editor.close(); }
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && (event.key === 's' || event.key === 'S')) {
+      event.preventDefault();
+      void shareCurrent();
       return;
     }
     switch (event.key) {
