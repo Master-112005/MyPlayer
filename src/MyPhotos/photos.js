@@ -93,6 +93,7 @@ let sharingPhotos = false;
 let searchTimer;
 let scrollIdleTimer = 0;
 let scrolling = false;
+let photoOpenTimer = null;
 
 /* ---------- Small helpers ---------- */
 
@@ -571,12 +572,32 @@ function createPhotoCard(photo, index) {
   selectMark.setAttribute('aria-hidden', 'true');
   selectMark.innerHTML = '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
   cell.append(card, createFavoriteToggle(photo), selectMark);
-  card.addEventListener('click', () => {
+  let lastTapAt = 0;
+  card.addEventListener('click', event => {
+    const now = performance.now();
+    const doubleTap = event.detail > 1 || (lastTapAt > 0 && now - lastTapAt < 300);
+    lastTapAt = now;
     if (state.selectMode) {
+      if (doubleTap) return;
       togglePhotoSelection(photo);
       return;
     }
-    openViewerAt(Number(card.dataset.index), false);
+    clearTimeout(photoOpenTimer);
+    if (doubleTap) {
+      // Double-click/double-tap a photo to jump straight into selection mode.
+      setSelectMode(true);
+      if (!isPhotoSelected(photo)) togglePhotoSelection(photo);
+      return;
+    }
+    if (event.detail === 0) {
+      openViewerAt(Number(card.dataset.index), false);
+      return;
+    }
+    // Wait briefly so a second click can be recognised before opening the viewer.
+    photoOpenTimer = setTimeout(() => {
+      photoOpenTimer = null;
+      if (!state.selectMode && card.isConnected) openViewerAt(Number(card.dataset.index), false);
+    }, 260);
   });
   thumbTargets.set(card, { card, photo });
   thumbObserver.observe(card);
@@ -816,6 +837,7 @@ function hideAddMenu() {
 function setSelectMode(active) {
   const next = Boolean(active);
   if (state.busy || state.selectMode === next) return;
+  clearTimeout(photoOpenTimer);
   state.selectMode = next;
   if (!next) {
     state.selected.clear();
