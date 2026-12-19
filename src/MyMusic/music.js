@@ -212,6 +212,7 @@ function confirmInApp(message) {
   });
 }
 function setPlaying(playing) {
+  ui.artworkWrap.classList.toggle('is-playing', playing);
   ui.playButton.setAttribute('aria-label', playing ? 'Pause' : 'Play');
   ui.playButton.querySelector('.play-icon').classList.toggle('hidden', playing);
   ui.playButton.querySelector('.pause-icon').classList.toggle('hidden', !playing);
