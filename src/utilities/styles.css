@@ -960,6 +960,9 @@ body {
   position: relative;
   z-index: 3;
 }
+.player-content > .track-details {
+  margin-top: 34px;
+}
 .window-shell.mini-mode .artwork-disc {
   display: none;
 }
@@ -8757,8 +8760,8 @@ html[data-theme="light"] .cinema-view {
   stroke: none;
 }
 .cx-btn-primary {
-  background: #fff;
-  color: #0b0d12;
+  background: var(--cx-sel-bg);
+  color: var(--cx-sel-fg);
   box-shadow: 0 10px 24px -10px rgba(0, 0, 0, 0.6);
 }
 .cx-btn:hover {
@@ -9047,7 +9050,13 @@ html[data-theme="light"] .cinema-view {
   background: none;
   padding: 0 13px 12px;
 }
+/* No thumbnail yet: the poster is a theme-colored placeholder, so the title follows the theme. */
 .video-card .video-card-details strong {
+  color: var(--ink);
+  text-shadow: none;
+}
+/* With a thumbnail the title sits on a picture, so it stays white with a shadow in both themes. */
+.video-card:has(.video-poster.has-thumbnail) .video-card-details strong {
   color: #fff;
   text-shadow:
     0 1px 3px rgba(0, 0, 0, 0.7),
