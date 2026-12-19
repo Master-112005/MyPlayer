@@ -507,16 +507,20 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Pure fade through the cinema mini-player geometry change: fade the window
 // out, apply the new bounds once while invisible, then fade it back in. This
 // avoids per-frame resizing, which makes the video surface shake on Windows.
-async function transitionWindowWithFade(window, target, fadeOutMs = 120, fadeInMs = 170) {
+async function transitionWindowWithFade(window, target, fadeOutMs = 120, fadeInMs = 170, beforeResize) {
   if (!window || window.isDestroyed()) return false;
+  const apply = () => {
+    if (beforeResize) beforeResize();
+    window.setBounds(target);
+  };
   if (nativeTheme.shouldUseReducedMotion) {
     try { window.setOpacity(1); } catch {}
-    window.setBounds(target);
+    apply();
     return !window.isDestroyed();
   }
   await fadeWindowOpacity(window, 1, 0, fadeOutMs);
   if (window.isDestroyed()) return false;
-  window.setBounds(target);
+  apply();
   // Let Chromium finish repainting at the new size while still invisible.
   await settleWindowGeometry(window, target);
   if (window.isDestroyed()) return false;
@@ -1709,13 +1713,17 @@ ipcMain.handle('set-video-aspect', (event, width, height) => {
 ipcMain.handle('get-video-shrunk', event => Boolean(videoWindow && !videoWindow.isDestroyed() && event.sender === videoWindow.webContents && videoWindowShrunk));
 ipcMain.handle('set-video-shrunk', async (event, shrunk) => {
   if (!videoWindow || videoWindow.isDestroyed() || event.sender !== videoWindow.webContents || typeof shrunk !== 'boolean') return false;
-  if (videoWindowFullscreen || geometryBusy.has(videoWindow)) return videoWindowShrunk;
+  if (geometryBusy.has(videoWindow)) return videoWindowShrunk;
   if (shrunk === videoWindowShrunk) return videoWindowShrunk;
   const window = videoWindow;
   geometryBusy.add(window);
   try {
     if (shrunk) {
-      const bounds = window.getBounds();
+      const fromFullscreen = videoWindowFullscreen;
+      // In fullscreen the current bounds are the display; the normal-player
+      // bounds saved when fullscreen started are the ones to restore later.
+      const bounds = fromFullscreen ? (videoWindowRestoreBounds || window.getBounds()) : window.getBounds();
+      const fullscreenMaxSize = videoWindowRestoreMaxSize;
       const area = screen.getDisplayMatching(bounds).workArea;
       const aspect = bounds.width / bounds.height;
       // A compact mini player (another 10% larger), keeping the video's shape.
@@ -1736,7 +1744,23 @@ ipcMain.handle('set-video-shrunk', async (event, shrunk) => {
       const x = Math.max(area.x, Math.min(area.x + area.width - width, Math.round(bounds.x + (bounds.width - width) / 2)));
       const y = Math.max(area.y, Math.min(area.y + area.height - height, Math.round(bounds.y + (bounds.height - height) / 2)));
       videoWindowPreShrinkBounds = bounds;
-      const animated = await transitionWindowWithFade(window, { x, y, width, height });
+      // Leaving fullscreen happens inside the fade, so I goes straight from
+      // fullscreen to the mini player without a normal-player stop in between.
+      const animated = await transitionWindowWithFade(window, { x, y, width, height }, 120, 170, fromFullscreen ? () => {
+        if (process.platform === 'win32') {
+          window.setAlwaysOnTop(false);
+          window.setFullScreen(false);
+          window.setKiosk(false);
+          if (fullscreenMaxSize) window.setMaximumSize(fullscreenMaxSize[0], fullscreenMaxSize[1]);
+        } else {
+          window.setFullScreen(false);
+          window.setAlwaysOnTop(false);
+        }
+        videoWindowFullscreen = false;
+        videoWindowRestoreBounds = null;
+        videoWindowRestoreMaxSize = null;
+        if (!window.isDestroyed()) window.webContents.send('video-fullscreen-changed', false);
+      } : null);
       if (!animated) return videoWindowShrunk;
       videoWindowShrunk = true;
       // A mini player floats above other windows until it is restored.

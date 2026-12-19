@@ -590,10 +590,6 @@ async function setShrunk(requested) {
   shrinkChanging = true;
   const root = document.documentElement;
   try {
-    if (requested && fullscreen) {
-      await setFullscreen(false);
-      if (fullscreen) return;
-    }
     if (requested) {
       // Switch to the compact chrome while the window is fading out so the
       // full-size controls never flash inside the mini window.
