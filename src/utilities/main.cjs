@@ -1718,8 +1718,8 @@ ipcMain.handle('set-video-shrunk', async (event, shrunk) => {
       const bounds = window.getBounds();
       const area = screen.getDisplayMatching(bounds).workArea;
       const aspect = bounds.width / bounds.height;
-      // A compact mini player (22% of the screen, increased by 13%), keeping the video's shape.
-      let width = Math.max(320, Math.round(area.width * 0.2486));
+      // A compact mini player (another 10% larger), keeping the video's shape.
+      let width = Math.max(320, Math.round(area.width * 0.2735));
       let height = Math.round(width / aspect);
       if (height < 180) {
         height = 180;

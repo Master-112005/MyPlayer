@@ -825,7 +825,11 @@ document.addEventListener('keydown', event => {
   else if (key === 'v') void cycleTrack('sub', true);
   else if (key === 'b') void cycleTrack('audio', true);
   else if (key === 'f') { if (!shrunk) void setFullscreen(!fullscreen); }
-  else if (key === 'i' || event.code === 'Escape') { if (fullscreen) void setFullscreen(false); }
+  else if (key === 'i') void setShrunk(!shrunk).then(() => { if (!shrunk) showControls(); });
+  else if (event.code === 'Escape') {
+    if (fullscreen) void setFullscreen(false);
+    else if (shrunk) void setShrunk(false).then(() => showControls());
+  }
   else handled = false;
   if (handled) {
     event.preventDefault();
