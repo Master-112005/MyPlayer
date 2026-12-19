@@ -36,6 +36,9 @@ let recoveryPending = params.get('recovered') === '1';
 const volumeKey = 'mycinema-volume';
 let fullscreen = false;
 let fullscreenChanging = false;
+let shrunk = false;
+let shrinkChanging = false;
+let controlsRevealTimer;
 let playingState = null;
 let volumeLevel = Number($('volume').value) || 75;
 let volumeLimit = 100;
@@ -568,6 +571,61 @@ function updateFullscreenUi(active) {
 window.player.onVideoFullscreenChanged(active => {
   updateFullscreenUi(active);
 });
+const shrinkIcons = {
+  shrink: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15"/></svg>',
+  restore: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.75 9h4.5m0 0V4.5M3.75 9l5.25-5.25M20.25 9h-4.5m0 0V4.5M20.25 9L15 3.75M3.75 15h4.5m0 0v4.5M3.75 15l5.25 5.25M20.25 15h-4.5m0 0v4.5m0-4.5l5.25 5.25"/></svg>'
+};
+function updateShrinkUi(active) {
+  shrunk = Boolean(active);
+  document.documentElement.classList.toggle('shrink-mode', shrunk);
+  const button = $('shrinkWindow');
+  const label = shrunk ? 'Restore player' : 'Shrink player';
+  button.setAttribute('aria-label', label);
+  button.title = label;
+  button.setAttribute('aria-pressed', String(shrunk));
+  button.innerHTML = `${shrunk ? shrinkIcons.restore : shrinkIcons.shrink}<span>${shrunk ? 'Restore' : 'Shrink'}</span>`;
+}
+async function setShrunk(requested) {
+  if (shrinkChanging || requested === shrunk) return;
+  shrinkChanging = true;
+  const root = document.documentElement;
+  try {
+    if (requested && fullscreen) {
+      await setFullscreen(false);
+      if (fullscreen) return;
+    }
+    if (requested) {
+      // Switch to the compact chrome while the window is fading out so the
+      // full-size controls never flash inside the mini window.
+      updateShrinkUi(true);
+      root.classList.add('is-shrinking');
+    } else {
+      root.classList.add('is-restoring');
+    }
+    try {
+      const active = Boolean(await window.player.setVideoShrunk(requested));
+      if (!requested && !active) {
+        // Fade the regular controls back in once the window has expanded.
+        root.classList.add('controls-revealing');
+        clearTimeout(controlsRevealTimer);
+        controlsRevealTimer = setTimeout(() => root.classList.remove('controls-revealing'), 340);
+      }
+      updateShrinkUi(active);
+    } finally {
+      root.classList.remove('is-shrinking', 'is-restoring');
+    }
+  } catch (error) {
+    updateShrinkUi(!requested);
+    reportError(`Could not resize the player: ${error.message || error}`);
+  } finally {
+    shrinkChanging = false;
+  }
+}
+// Keep the compact chrome when the renderer reloads (for example after a crash
+// recovery) while the window itself is still the mini player.
+window.player.getVideoShrunk?.().then(active => {
+  if (active) updateShrinkUi(true);
+}).catch(() => {});
 const volumeBoostToggle = $('volumeBoostToggle');
 const volumeWarning = $('volumeWarning');
 function setVolumeLimit(boostEnabled) {
@@ -644,6 +702,10 @@ $('back').addEventListener('click', () => seekBy(-10));
 $('forward').addEventListener('click', () => seekBy(10));
 $('audioTrack').addEventListener('click', event => showTrackMenu('audio', event.currentTarget));
 $('subtitleTrack').addEventListener('click', event => showTrackMenu('sub', event.currentTarget));
+$('shrinkWindow').addEventListener('click', () => {
+  showControls();
+  void setShrunk(!shrunk);
+});
 $('videoSettingsButton').addEventListener('click', () => {
   const panel = $('playerSettings');
   showControls();
@@ -714,7 +776,7 @@ $('muteVolume').addEventListener('click', () => setVolume(muted ? (previousVolum
 $('resumePrompt').addEventListener('click', continueFromSavedPosition);
 $('fullscreen').addEventListener('click', () => setFullscreen(!fullscreen));
 $('player').addEventListener('dblclick', event => {
-  if (event.target.closest('button,input,label,.track-menu')) return;
+  if (shrunk || event.target.closest('button,input,label,.track-menu')) return;
   setFullscreen(!fullscreen);
 });
 $('close').addEventListener('click', () => { void closePlayer(); });
@@ -762,7 +824,7 @@ document.addEventListener('keydown', event => {
   else if (key === 'm') { const wasMuted = muted; setVolume(wasMuted ? (previousVolumeLevel || 75) : 0); showKeyboardStatus(wasMuted ? 'Unmuted' : 'Muted'); }
   else if (key === 'v') void cycleTrack('sub', true);
   else if (key === 'b') void cycleTrack('audio', true);
-  else if (key === 'f') void setFullscreen(!fullscreen);
+  else if (key === 'f') { if (!shrunk) void setFullscreen(!fullscreen); }
   else if (key === 'i' || event.code === 'Escape') { if (fullscreen) void setFullscreen(false); }
   else handled = false;
   if (handled) {

@@ -805,6 +805,115 @@ html.fullscreen-mode .player:after {
 html.fullscreen-mode mpv-video {
   border-radius: 0;
 }
+/* Shrunk mini player: only the restore and close buttons appear on hover. */
+html.is-shrinking .player .auto-hide {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+html.is-shrinking.shrink-mode .track-options,
+html.is-shrinking.shrink-mode #close {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+html.shrink-mode.is-restoring #shrinkWindow,
+html.shrink-mode.is-restoring .player:hover #shrinkWindow,
+html.shrink-mode.is-restoring #close,
+html.shrink-mode.is-restoring .player:hover #close {
+  opacity: 0;
+  pointer-events: none;
+}
+html.controls-revealing .auto-hide {
+  animation: controls-reveal 0.28s cubic-bezier(0.2, 0.75, 0.25, 1) both;
+}
+@keyframes controls-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.is-shrinking .player .auto-hide {
+    transition: none;
+  }
+  html.controls-revealing .auto-hide {
+    animation: none;
+  }
+}
+html.shrink-mode .track-options,
+html.shrink-mode .track-options.faded {
+  top: 10px;
+  left: 9px;
+  gap: 0;
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  pointer-events: auto;
+}
+html.shrink-mode .track-options > :not(#shrinkWindow),
+html.shrink-mode .top-actions > :not(#close),
+html.shrink-mode .video-title,
+html.shrink-mode .bottom-controls,
+html.shrink-mode .center-play,
+html.shrink-mode .skip-back,
+html.shrink-mode .skip-forward,
+html.shrink-mode .fullscreen,
+html.shrink-mode .resume-prompt,
+html.shrink-mode .player-settings,
+html.shrink-mode .track-menu {
+  display: none;
+}
+html.shrink-mode .top-actions {
+  top: 10px;
+  right: 9px;
+  gap: 0;
+}
+html.shrink-mode #shrinkWindow {
+  width: 34px;
+  height: 34px;
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s,
+    background 0.2s,
+    border-color 0.2s;
+}
+html.shrink-mode .player:hover #shrinkWindow,
+html.shrink-mode #shrinkWindow:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+html.shrink-mode #shrinkWindow span {
+  display: none;
+}
+html.shrink-mode #close,
+html.shrink-mode #close.faded {
+  width: 34px;
+  height: 34px;
+  opacity: 0;
+  visibility: visible;
+  pointer-events: none;
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s,
+    background 0.2s,
+    border-color 0.2s;
+}
+html.shrink-mode .player:hover #close,
+html.shrink-mode #close:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+html.shrink-mode .drag-strip {
+  right: 0;
+}
 .track-menu {
   width: min(320px, calc(100% - 34px));
   padding: 8px;

@@ -65,6 +65,8 @@ contextBridge.exposeInMainWorld('player', {
   saveVideoResume: (filePath, position, duration) => ipcRenderer.invoke('video-resume-save', filePath, position, duration),
   setVideoAspect: (width, height) => ipcRenderer.invoke('set-video-aspect', width, height),
   setVideoFullscreen: fullscreen => ipcRenderer.invoke('set-video-fullscreen', fullscreen),
+  setVideoShrunk: shrunk => ipcRenderer.invoke('set-video-shrunk', shrunk),
+  getVideoShrunk: () => ipcRenderer.invoke('get-video-shrunk'),
   getCinemaVolumeBoost: () => ipcRenderer.invoke('cinema-volume-boost-get'),
   setCinemaVolumeBoost: enabled => ipcRenderer.invoke('cinema-volume-boost-set', enabled),
   getCinemaTapToggle: () => ipcRenderer.invoke('cinema-tap-toggle-get'),

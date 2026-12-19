@@ -1,4 +1,4 @@
-const { app, BrowserWindow, crashReporter, dialog, ipcMain, screen, shell } = require('electron');
+const { app, BrowserWindow, crashReporter, dialog, ipcMain, nativeTheme, screen, shell } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
@@ -338,6 +338,8 @@ let videoWindow;
 let videoWindowRestoreBounds;
 let videoWindowRestoreMaxSize;
 let videoWindowFullscreen = false;
+let videoWindowShrunk = false;
+let videoWindowPreShrinkBounds = null;
 let activeVideoItem = null;
 let videoRendererRecoveryPending = false;
 let videoRendererRecoveryAttempts = 0;
@@ -501,6 +503,30 @@ function attachMpvWindow(window) {
 const MASK_GEOMETRY_CHANGES = process.platform === 'win32';
 const geometryBusy = new WeakSet();
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Pure fade through the cinema mini-player geometry change: fade the window
+// out, apply the new bounds once while invisible, then fade it back in. This
+// avoids per-frame resizing, which makes the video surface shake on Windows.
+async function transitionWindowWithFade(window, target, fadeOutMs = 120, fadeInMs = 170) {
+  if (!window || window.isDestroyed()) return false;
+  if (nativeTheme.shouldUseReducedMotion) {
+    try { window.setOpacity(1); } catch {}
+    window.setBounds(target);
+    return !window.isDestroyed();
+  }
+  await fadeWindowOpacity(window, 1, 0, fadeOutMs);
+  if (window.isDestroyed()) return false;
+  window.setBounds(target);
+  // Let Chromium finish repainting at the new size while still invisible.
+  await settleWindowGeometry(window, target);
+  if (window.isDestroyed()) return false;
+  await fadeWindowOpacity(window, 0, 1, fadeInMs);
+  if (!window.isDestroyed()) {
+    try { window.setOpacity(1); } catch {}
+    window.setBounds(target);
+  }
+  return !window.isDestroyed();
+}
 
 async function fadeWindowOpacity(window, from, to, ms) {
   const steps = Math.max(1, Math.round(ms / 16));
@@ -696,6 +722,8 @@ function createVideoWindow(filePath, title) {
   const width = Math.min(1100, area.width - 32);
   const height = Math.round(width * 9 / 16);
   videoWindowFullscreen = false;
+  videoWindowShrunk = false;
+  videoWindowPreShrinkBounds = null;
   videoWindowClosing = false;
   videoWindowRestoreBounds = null;
   videoWindowRestoreMaxSize = null;
@@ -787,6 +815,8 @@ function createVideoWindow(filePath, title) {
     videoWindowRestoreBounds = null;
     videoWindowRestoreMaxSize = null;
     videoWindowFullscreen = false;
+    videoWindowShrunk = false;
+    videoWindowPreShrinkBounds = null;
     readyVideoWindows.delete(window);
     pendingVideos.delete(window);
     const reopen = wasCurrent ? videoReopenRequest : null;
@@ -1661,14 +1691,76 @@ ipcMain.handle('set-video-aspect', (event, width, height) => {
   if (resized) {
     // One call: resizing and then repositioning separately makes the window
     // visibly slide sideways when a video of a different shape opens.
-    videoWindow.setBounds({
-      x: area.x + Math.round((area.width - newWidth) / 2),
-      y: area.y + Math.round((area.height - newHeight) / 2),
-      width: Math.round(newWidth),
-      height: Math.round(newHeight)
-    });
+    const nextWidth = Math.round(newWidth);
+    const nextHeight = Math.round(newHeight);
+    let x = area.x + Math.round((area.width - nextWidth) / 2);
+    let y = area.y + Math.round((area.height - nextHeight) / 2);
+    if (videoWindowShrunk) {
+      // The mini player keeps its place instead of jumping to screen center.
+      x = Math.round(bounds.x + (bounds.width - nextWidth) / 2);
+      y = Math.round(bounds.y + (bounds.height - nextHeight) / 2);
+      x = Math.max(area.x, Math.min(area.x + area.width - nextWidth, x));
+      y = Math.max(area.y, Math.min(area.y + area.height - nextHeight, y));
+    }
+    videoWindow.setBounds({ x, y, width: nextWidth, height: nextHeight });
   }
   return true;
+});
+ipcMain.handle('get-video-shrunk', event => Boolean(videoWindow && !videoWindow.isDestroyed() && event.sender === videoWindow.webContents && videoWindowShrunk));
+ipcMain.handle('set-video-shrunk', async (event, shrunk) => {
+  if (!videoWindow || videoWindow.isDestroyed() || event.sender !== videoWindow.webContents || typeof shrunk !== 'boolean') return false;
+  if (videoWindowFullscreen || geometryBusy.has(videoWindow)) return videoWindowShrunk;
+  if (shrunk === videoWindowShrunk) return videoWindowShrunk;
+  const window = videoWindow;
+  geometryBusy.add(window);
+  try {
+    if (shrunk) {
+      const bounds = window.getBounds();
+      const area = screen.getDisplayMatching(bounds).workArea;
+      const aspect = bounds.width / bounds.height;
+      // A compact mini player (22% of the screen, increased by 13%), keeping the video's shape.
+      let width = Math.max(320, Math.round(area.width * 0.2486));
+      let height = Math.round(width / aspect);
+      if (height < 180) {
+        height = 180;
+        width = Math.round(height * aspect);
+      }
+      if (width > area.width) {
+        width = area.width;
+        height = Math.round(width / aspect);
+      }
+      if (height > area.height) {
+        height = area.height;
+        width = Math.round(height * aspect);
+      }
+      const x = Math.max(area.x, Math.min(area.x + area.width - width, Math.round(bounds.x + (bounds.width - width) / 2)));
+      const y = Math.max(area.y, Math.min(area.y + area.height - height, Math.round(bounds.y + (bounds.height - height) / 2)));
+      videoWindowPreShrinkBounds = bounds;
+      const animated = await transitionWindowWithFade(window, { x, y, width, height });
+      if (!animated) return videoWindowShrunk;
+      videoWindowShrunk = true;
+      // A mini player floats above other windows until it is restored.
+      window.setAlwaysOnTop(true, 'floating');
+      window.moveTop();
+    } else {
+      const restore = videoWindowPreShrinkBounds;
+      window.setAlwaysOnTop(false);
+      if (restore) {
+        const area = screen.getDisplayMatching(restore).workArea;
+        const width = Math.min(restore.width, area.width);
+        const height = Math.min(restore.height, area.height);
+        const x = Math.max(area.x, Math.min(area.x + area.width - width, restore.x));
+        const y = Math.max(area.y, Math.min(area.y + area.height - height, restore.y));
+        const animated = await transitionWindowWithFade(window, { x, y, width, height });
+        if (!animated) return videoWindowShrunk;
+      }
+      videoWindowPreShrinkBounds = null;
+      videoWindowShrunk = false;
+    }
+    return videoWindowShrunk;
+  } finally {
+    geometryBusy.delete(window);
+  }
 });
 ipcMain.handle('set-video-fullscreen', async (event, fullscreen) => {
   if (!videoWindow || videoWindow.isDestroyed() || event.sender !== videoWindow.webContents || typeof fullscreen !== 'boolean') return false;
@@ -1694,7 +1786,7 @@ ipcMain.handle('set-video-fullscreen', async (event, fullscreen) => {
         const maxSize = videoWindowRestoreMaxSize;
         await changeWindowGeometry(window, () => {
           videoWindowFullscreen = false;
-          window.setAlwaysOnTop(false);
+          window.setAlwaysOnTop(videoWindowShrunk, videoWindowShrunk ? 'floating' : 'normal');
           window.setFullScreen(false);
           window.setKiosk(false);
           // Bounds first, smaller maximum size second (see setMainWindowFullscreen).
@@ -1711,7 +1803,7 @@ ipcMain.handle('set-video-fullscreen', async (event, fullscreen) => {
         window.setBounds(screen.getDisplayMatching(window.getBounds()).bounds);
         window.setAlwaysOnTop(true, 'screen-saver');
         window.moveTop();
-      } else window.setAlwaysOnTop(false);
+      } else window.setAlwaysOnTop(videoWindowShrunk, videoWindowShrunk ? 'floating' : 'normal');
     }
     if (window.isDestroyed()) return false;
     window.webContents.send('video-fullscreen-changed', videoWindowFullscreen);
