@@ -906,16 +906,19 @@ body {
   position: relative;
   width: min(100%, 248px);
   aspect-ratio: 1;
-  margin: 7px auto 15px;
+  /* Extra top margin keeps the cover card optically centred between the
+     top bar and the track title as the window height changes. */
+  margin: calc(87px - 10vh) auto 15px;
   flex: none;
 }
 .artwork-glow {
+  display: none;
   position: absolute;
   inset: 12%;
   border-radius: 35%;
   background: linear-gradient(140deg, var(--ui-fill-13), var(--ui-fill-14) 55%, var(--ui-fill-15));
   filter: blur(37px);
-  opacity: 0.25;
+  opacity: 0;
   transition:
     opacity 0.35s,
     background 0.4s;
@@ -931,7 +934,7 @@ body {
   transform: translate(-50%, -50%);
   background:
     radial-gradient(circle at 50% 50%, #050505 0 8%, #1c1c1c 8.5% 9%, #060606 9.5% 18%, transparent 18.5% 100%),
-    repeating-radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.22) 0 1px, transparent 1px 3px, rgba(255, 255, 255, 0.1) 3px 4px, transparent 4px 6px),
+    repeating-radial-gradient(circle at 50% 50%, var(--disc-groove-strong, rgba(255, 255, 255, 0.22)) 0 1px, transparent 1px 3px, var(--disc-groove-soft, rgba(255, 255, 255, 0.1)) 3px 4px, transparent 4px 6px),
     radial-gradient(circle at 36% 28%, #2b2b2b, #0a0a0a 52%, #000 100%);
   box-shadow:
     0 16px 34px rgba(0, 0, 0, 0.55),
@@ -947,7 +950,7 @@ body {
   inset: 0;
   content: "";
   border-radius: inherit;
-  background: conic-gradient(from 210deg, rgba(255, 255, 255, 0.08), transparent 18%, transparent 52%, rgba(255, 255, 255, 0.04) 68%, transparent 82%);
+  background: conic-gradient(from 210deg, var(--disc-sheen, rgba(255, 255, 255, 0.08)), transparent 18%, transparent 52%, var(--disc-sheen-soft, rgba(255, 255, 255, 0.04)) 68%, transparent 82%);
   mix-blend-mode: screen;
 }
 .artwork-wrap.is-playing .artwork-disc {
@@ -1628,7 +1631,7 @@ input[type="range"]:focus::-webkit-slider-thumb {
   }
   .artwork-wrap {
     width: min(100%, min(225px, 37vh));
-    margin: 4px auto 10px;
+    margin: calc(74px - 9vh) auto 10px;
   }
   .eyebrow {
     height: 17px;
@@ -5334,7 +5337,7 @@ input[type="range"]::-webkit-slider-thumb {
   height: 38px;
   transform: translateY(-50%);
   overflow: visible;
-  filter: drop-shadow(0 0 5px var(--ui-shadow-46));
+  filter: none;
   pointer-events: none;
 }
 .player-content .artwork .mode-toggle {

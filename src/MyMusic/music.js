@@ -340,6 +340,7 @@ function setMuted(muted) {
 function setVisualizerTint(artwork) {
   visualizerTintSource = artwork || '';
   visualizerTint = null;
+  updateDiscTint();
   if (!artwork) return;
   const image = new Image();
   image.onload = () => {
@@ -366,8 +367,26 @@ function setVisualizerTint(artwork) {
     if (best.weight < size * size * 0.01) return;
     const [hue, saturation, lightness] = rgbToHsl(best.r / best.weight, best.g / best.weight, best.b / best.weight);
     visualizerTint = { hue, saturation, lightness };
+    updateDiscTint();
   };
   image.src = artwork;
+}
+// Paints the CD grooves with the same cover colour as the waveform.
+function updateDiscTint() {
+  const disc = document.querySelector('.artwork-disc');
+  if (!disc) return;
+  if (!visualizerTint) {
+    for (const name of ['--disc-groove-strong', '--disc-groove-soft', '--disc-sheen', '--disc-sheen-soft']) disc.style.removeProperty(name);
+    return;
+  }
+  const saturation = Math.round(Math.min(0.9, Math.max(0.45, visualizerTint.saturation)) * 100);
+  const lightness = Math.round(Math.min(0.7, Math.max(0.5, visualizerTint.lightness)) * 100);
+  const hue = Math.round(visualizerTint.hue);
+  const tint = alpha => `hsla(${hue}, ${saturation}%, ${lightness}%, ${alpha})`;
+  disc.style.setProperty('--disc-groove-strong', tint(0.55));
+  disc.style.setProperty('--disc-groove-soft', tint(0.26));
+  disc.style.setProperty('--disc-sheen', tint(0.18));
+  disc.style.setProperty('--disc-sheen-soft', tint(0.09));
 }
 function rgbToHsl(r, g, b) {
   r /= 255; g /= 255; b /= 255;
@@ -378,12 +397,12 @@ function rgbToHsl(r, g, b) {
   const sector = max === r ? ((g - b) / chroma + 6) % 6 : max === g ? (b - r) / chroma + 2 : (r - g) / chroma + 4;
   return [sector * 60, saturation, lightness];
 }
-// Stays close to the cover's shade, within limits that show on black or white.
+// Stays close to the cover's shade, kept muted so the bars read as plain colour.
 function visualizerColor(alpha) {
   const light = document.documentElement.dataset.theme === 'light';
   if (!visualizerTint) return light ? `hsla(240, 3%, 50%, ${alpha})` : `hsla(0, 0%, 82%, ${alpha})`;
-  const saturation = Math.round(Math.min(0.9, Math.max(0.45, visualizerTint.saturation)) * 100);
-  const [low, high] = light ? [0.35, 0.52] : [0.5, 0.68];
+  const saturation = Math.round(Math.min(0.5, Math.max(0.22, visualizerTint.saturation * 0.65)) * 100);
+  const [low, high] = light ? [0.35, 0.52] : [0.55, 0.7];
   const lightness = Math.round(Math.min(high, Math.max(low, visualizerTint.lightness)) * 100);
   return `hsla(${Math.round(visualizerTint.hue)}, ${saturation}%, ${lightness}%, ${alpha})`;
 }
@@ -468,24 +487,20 @@ function paintVisualizerBars(context, width, height, beat) {
   const half = barValues.length, total = half * 2, gap = 2.5;
   const barWidth = Math.max(2, (width - gap * (total - 1)) / total);
   const maxHeight = height * 0.94, centreY = height / 2, centreX = width / 2;
-  const gradient = context.createLinearGradient(0, centreY - maxHeight / 2, 0, centreY + maxHeight / 2);
-  gradient.addColorStop(0, visualizerColor(.9));
-  gradient.addColorStop(.5, visualizerColor(1));
-  gradient.addColorStop(1, visualizerColor(.9));
-  context.fillStyle = gradient;
+  // One flat colour for every bar instead of a bright gradient.
+  context.fillStyle = visualizerColor(1);
+  context.globalAlpha = 0.88;
   const rightX = k => centreX + gap / 2 + k * (barWidth + gap);
   const leftX = k => centreX - gap / 2 - barWidth - k * (barWidth + gap);
   for (let k = 0; k < half; k++) {
     const value = barValues[k];
     const barHeight = Math.max(3, value * maxHeight);
     const y = centreY - barHeight / 2;
-    // Louder bars burn brighter; the bass beat lifts everything a touch.
-    context.globalAlpha = Math.min(1, 0.5 + value * 0.5 + beat * 0.12);
     context.beginPath(); context.roundRect(rightX(k), y, barWidth, barHeight, barWidth / 2); context.fill();
     context.beginPath(); context.roundRect(leftX(k), y, barWidth, barHeight, barWidth / 2); context.fill();
   }
   if (!reduceMotion) {
-    context.globalAlpha = 0.75;
+    context.globalAlpha = 0.5;
     for (let k = 0; k < half; k++) {
       const lift = Math.max(3, barPeaks[k] * maxHeight) / 2 + 3.5;
       if (barPeaks[k] - barValues[k] < 0.03 || lift > height / 2) continue;
