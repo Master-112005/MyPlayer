@@ -1,9 +1,48 @@
-﻿const $ = id => document.getElementById(id);
+﻿import { CAPTION_MODES, LiveCaptions, normalizeCaptionSettings } from './CinemaPlayer/captions.js';
+
+const $ = id => document.getElementById(id);
 window.addEventListener('unhandledrejection', event => { event.preventDefault(); console.warn('MyCinema:', event.reason); });
 const shell = document.querySelector('.window-shell');
 const cinemaView = $('cinemaView');
 const videoGrid = $('videoGrid');
 const cinemaSettingsPanel = $('cinemaSettingsPanel');
+// Live captions settings shared with the player window through localStorage.
+const captionSettingsKey = 'mycinema-caption-settings';
+const FALLBACK_CAPTION_MODELS = [
+  { id: 'whisper-base', label: 'Fast', approxMb: 150, installed: false },
+  { id: 'whisper-small', label: 'Accurate', approxMb: 370, installed: false }
+];
+function loadCaptionSettings() {
+  try { return normalizeCaptionSettings(JSON.parse(localStorage.getItem(captionSettingsKey) || '{}')); }
+  catch { return { mode: 'off', model: 'whisper-base' }; }
+}
+let captionSettings = loadCaptionSettings();
+const captionDom = {
+  state: $('settingsCaptionState'),
+  modeOptions: $('settingsCaptionModeOptions'),
+  modelOptions: $('settingsCaptionModelOptions'),
+  hint: $('settingsCaptionHint'),
+  downloadRow: $('settingsCaptionDownloadRow'),
+  downloadText: $('settingsCaptionDownloadText'),
+  download: $('settingsCaptionDownload'),
+  progress: $('settingsCaptionProgress'),
+  progressTrack: $('settingsCaptionProgressTrack')
+};
+// The library only manages caption settings (mode, model download); playback
+// owns its own LiveCaptions session. A no-op subtitle track keeps the shared
+// controller happy because this instance never starts a session.
+const liveCaptions = new LiveCaptions({
+  subtitles: {
+    source: '',
+    cues: [],
+    beginLive() {},
+    unload() {},
+    merge() {},
+    update() {}
+  },
+  getConfig: () => captionSettings,
+  onChange: () => renderCaptionStatusSettings()
+});
 let videos = [];
 let videoFolders = [];
 const folderKey = folder => folder.replace(/[\\/]+$/, '').toLocaleLowerCase();
@@ -457,6 +496,112 @@ function renderVideoFolderSettings() {
   }
 }
 
+function formatMegabytes(bytes) {
+  return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
+}
+function patchCaptions(patch) {
+  captionSettings = normalizeCaptionSettings({ ...captionSettings, ...patch });
+  try { localStorage.setItem(captionSettingsKey, JSON.stringify(captionSettings)); } catch {}
+}
+function captionModels() {
+  const models = liveCaptions.status?.models;
+  return Array.isArray(models) && models.length ? models : FALLBACK_CAPTION_MODELS;
+}
+function selectedCaptionModel() {
+  const models = captionModels();
+  return liveCaptions.modelInfo(captionSettings.model)
+    || models.find(model => model.id === captionSettings.model)
+    || models[0]
+    || null;
+}
+function captionStateText() {
+  if (captionSettings.mode === 'off') return 'Off';
+  const info = liveCaptions.status;
+  if (!info) return 'Checking…';
+  if (!info.available) return info.reason || 'Unavailable right now';
+  const mode = CAPTION_MODES.find(entry => entry.value === captionSettings.mode)?.label || 'On';
+  const model = liveCaptions.modelInfo(captionSettings.model);
+  if (model && !model.installed) return `${mode} · model needs download`;
+  return `${mode} · starts with videos`;
+}
+function renderCaptionStatusSettings() {
+  if (!captionDom.state) return;
+  const config = captionSettings;
+  captionDom.state.textContent = captionStateText();
+  const info = liveCaptions.status;
+  const model = selectedCaptionModel();
+  const download = liveCaptions.download;
+  // The model (and the speech engine on the first download) can be fetched
+  // before a mode is selected; only the bridge itself has to be there.
+  const needsModel = liveCaptions.supported && model
+    && (!model.installed || Boolean(info && !info.available));
+
+  let hint = '';
+  if (!liveCaptions.supported) hint = 'Live captions need the desktop player.';
+  else if (info && !info.available) hint = info.reason || '';
+  else if (config.mode === 'ja' || config.mode === 'ko') {
+    hint = 'Tip: the Accurate model is much better at Japanese and Korean.';
+  }
+  captionDom.hint.textContent = hint;
+  captionDom.hint.hidden = !hint;
+
+  captionDom.downloadRow.hidden = !(needsModel || download);
+  if (download) {
+    const percent = download.total > 0 ? Math.min(100, (download.received / download.total) * 100) : 0;
+    captionDom.downloadText.textContent = download.total
+      ? `Downloading ${formatMegabytes(download.received)} of ${formatMegabytes(download.total)}`
+      : 'Downloading…';
+    captionDom.progress.style.width = `${percent}%`;
+    captionDom.download.textContent = 'Cancel';
+  } else if (needsModel) {
+    captionDom.downloadText.textContent = `One-time download of about ${model.approxMb} MB. Captions then work offline.`;
+    captionDom.progress.style.width = '0%';
+    captionDom.download.textContent = 'Download';
+  }
+  captionDom.progressTrack.hidden = !download;
+}
+function captionOptionButton({ value, label, selected, meta = '', title = '' }) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'cinema-caption-option';
+  button.setAttribute('role', 'radio');
+  button.setAttribute('aria-checked', String(selected));
+  button.dataset.value = value;
+  if (title) button.title = title;
+  const name = document.createElement('span');
+  name.className = 'cinema-caption-option-label';
+  name.textContent = label;
+  button.append(name);
+  if (meta) {
+    const note = document.createElement('small');
+    note.className = 'cinema-caption-option-meta';
+    note.textContent = meta;
+    button.append(note);
+  }
+  return button;
+}
+function renderCaptionSettings() {
+  if (!captionDom.modeOptions) return;
+  captionDom.modeOptions.replaceChildren(...CAPTION_MODES.map(({ value, label }) =>
+    captionOptionButton({ value, label, selected: value === captionSettings.mode })
+  ));
+  const models = captionModels();
+  captionDom.modelOptions.hidden = models.length === 0;
+  captionDom.modelOptions.replaceChildren(...models.map(model => captionOptionButton({
+    value: model.id,
+    label: model.label,
+    selected: model.id === captionSettings.model,
+    meta: model.installed ? 'Installed' : `~${model.approxMb} MB`,
+    title: model.note || ''
+  })));
+  renderCaptionStatusSettings();
+}
+function refreshCaptionSettings() {
+  captionSettings = loadCaptionSettings();
+  renderCaptionSettings();
+  if (!liveCaptions.download) void liveCaptions.refresh().then(() => renderCaptionSettings());
+}
+
 async function chooseVideoFolder() {
   const result = await window.player.chooseVideoFolder();
   if (!result) return;
@@ -494,6 +639,42 @@ $('cinemaClose').addEventListener('click', () => window.player.close());
 $('cinemaSettings').addEventListener('click', () => {
   const open = cinemaSettingsPanel.classList.toggle('hidden');
   $('cinemaSettings').setAttribute('aria-expanded', String(!open));
+  if (!open) refreshCaptionSettings();
+});
+$('cinemaSettingsClose').addEventListener('click', () => {
+  cinemaSettingsPanel.classList.add('hidden');
+  $('cinemaSettings').setAttribute('aria-expanded', 'false');
+  $('cinemaSettings').focus();
+});
+captionDom.modeOptions?.addEventListener('click', event => {
+  const button = event.target.closest('.cinema-caption-option');
+  if (!button) return;
+  patchCaptions({ mode: button.dataset.value });
+  renderCaptionSettings();
+  if (captionSettings.mode !== 'off' && !liveCaptions.status) {
+    void liveCaptions.refresh().then(() => renderCaptionSettings());
+  }
+});
+captionDom.modelOptions?.addEventListener('click', event => {
+  const button = event.target.closest('.cinema-caption-option');
+  if (!button) return;
+  patchCaptions({ model: button.dataset.value });
+  renderCaptionSettings();
+});
+captionDom.download?.addEventListener('click', async () => {
+  if (liveCaptions.download) {
+    void liveCaptions.cancelDownload();
+    return;
+  }
+  const ok = await liveCaptions.downloadModel(captionSettings.model);
+  renderCaptionSettings();
+  if (ok) setStatus('Caption model ready.', 2200);
+  else if (liveCaptions.state.message) setStatus(liveCaptions.state.message, 3600);
+});
+window.addEventListener('storage', event => {
+  if (event.key !== captionSettingsKey) return;
+  captionSettings = loadCaptionSettings();
+  renderCaptionSettings();
 });
 const cinemaTapToggle = $('cinemaTapToggle');
 cinemaTapToggle.addEventListener('change', async () => {
@@ -609,5 +790,7 @@ if (mode === 'cinema') {
 if (mode === 'cinema') {
   loadVideoFolders();
   renderVideoFolderSettings();
+  renderCaptionSettings();
+  void liveCaptions.refresh().then(() => renderCaptionSettings());
   void scanConfiguredFolders();
 }

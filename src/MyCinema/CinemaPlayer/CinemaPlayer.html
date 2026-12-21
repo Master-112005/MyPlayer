@@ -17,6 +17,7 @@
       <mpv-video id="video" render-mode="shared-texture" volume="75"></mpv-video>
       <div class="cinema-transition-shade" id="transitionShade" aria-hidden="true"></div>
       <div class="drag-strip" aria-hidden="true"></div>
+      <div class="subtitle-layer" id="subtitleLayer" aria-live="off"></div>
       <div class="video-title auto-hide" id="videoTitle" aria-live="off"></div>
       <nav class="track-options auto-hide" aria-label="Video tracks">
         <button
@@ -87,6 +88,9 @@
           id="videoSettingsButton"
           type="button"
           aria-label="Video settings"
+          aria-haspopup="dialog"
+          aria-controls="playerSettings"
+          aria-expanded="false"
           title="Video settings"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -107,76 +111,177 @@
           </svg>
         </button>
       </div>
-      <section class="player-settings hidden" id="playerSettings" aria-label="Video settings">
-        <div class="settings-heading">Video settings</div>
-        <div class="setting-control">
-          <button
-            class="setting-select"
-            id="subtitlePositionButton"
+      <section
+        class="player-settings hidden"
+        id="playerSettings"
+        role="dialog"
+        aria-label="Video settings"
+      >
+        <div class="player-settings-header">
+          <span class="player-settings-title"
+            ><strong>Settings</strong><small>Playback &amp; captions</small></span
+          ><button
+            class="player-settings-close"
+            id="playerSettingsClose"
             type="button"
-            aria-haspopup="listbox"
-            aria-expanded="false"
+            aria-label="Close settings"
+            title="Close settings"
           >
-            <span>Subtitle bottom</span
-            ><svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="currentColor"
-                stroke="none"
-                d="M4.22 8.47c.3-.3.77-.3 1.06 0L12 15.19l6.72-6.72a.75.75 0 1 1 1.06 1.06l-7.25 7.25c-.3.3-.77.3-1.06 0L4.22 9.53a.75.75 0 0 1 0-1.06Z"
-              />
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6.2 6.2 11.6 11.6M17.8 6.2 6.2 17.8" />
             </svg>
           </button>
-          <div
-            class="setting-options hidden"
-            id="subtitlePositionOptions"
-            role="listbox"
-            aria-label="Subtitle position"
-          >
-            <button type="button" role="option" data-value="top">Subtitle top</button>
-            <button type="button" role="option" data-value="bottom">Subtitle bottom</button>
-          </div>
         </div>
-        <div class="setting-control">
-          <button
-            class="setting-select"
-            id="subtitleSizeButton"
-            type="button"
-            aria-haspopup="listbox"
-            aria-expanded="false"
-          >
-            <span>Subtitle size medium</span
-            ><svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="currentColor"
-                stroke="none"
-                d="M4.22 8.47c.3-.3.77-.3 1.06 0L12 15.19l6.72-6.72a.75.75 0 1 1 1.06 1.06l-7.25 7.25c-.3.3-.77.3-1.06 0L4.22 9.53a.75.75 0 0 1 0-1.06Z"
-              />
-            </svg>
-          </button>
-          <div
-            class="setting-options hidden"
-            id="subtitleSizeOptions"
-            role="listbox"
-            aria-label="Subtitle size"
-          >
-            <button type="button" role="option" data-value="0.75">Subtitle size small</button>
-            <button type="button" role="option" data-value="1">Subtitle size medium</button>
-            <button type="button" role="option" data-value="1.25">Subtitle size large</button>
-            <button type="button" role="option" data-value="1.5">Subtitle size extra large</button>
+        <div class="player-settings-scroll">
+          <div class="settings-group">
+            <div class="settings-group-title">Subtitles</div>
+            <div class="setting-field">
+              <span class="setting-field-label">Position</span>
+              <div class="setting-control">
+                <button
+                  class="setting-select"
+                  id="subtitlePositionButton"
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded="false"
+                >
+                  <span>Bottom</span
+                  ><svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="currentColor"
+                      stroke="none"
+                      d="M4.22 8.47c.3-.3.77-.3 1.06 0L12 15.19l6.72-6.72a.75.75 0 1 1 1.06 1.06l-7.25 7.25c-.3.3-.77.3-1.06 0L4.22 9.53a.75.75 0 0 1 0-1.06Z"
+                    />
+                  </svg>
+                </button>
+                <div
+                  class="setting-options hidden"
+                  id="subtitlePositionOptions"
+                  role="listbox"
+                  aria-label="Subtitle position"
+                >
+                  <button type="button" role="option" data-value="top">Top</button>
+                  <button type="button" role="option" data-value="bottom">Bottom</button>
+                </div>
+              </div>
+            </div>
+            <div class="setting-field">
+              <span class="setting-field-label">Text size</span>
+              <div class="setting-control">
+                <button
+                  class="setting-select"
+                  id="subtitleSizeButton"
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded="false"
+                >
+                  <span>Medium</span
+                  ><svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="currentColor"
+                      stroke="none"
+                      d="M4.22 8.47c.3-.3.77-.3 1.06 0L12 15.19l6.72-6.72a.75.75 0 1 1 1.06 1.06l-7.25 7.25c-.3.3-.77.3-1.06 0L4.22 9.53a.75.75 0 0 1 0-1.06Z"
+                    />
+                  </svg>
+                </button>
+                <div
+                  class="setting-options hidden"
+                  id="subtitleSizeOptions"
+                  role="listbox"
+                  aria-label="Subtitle size"
+                >
+                  <button type="button" role="option" data-value="0.75">Small</button>
+                  <button type="button" role="option" data-value="1">Medium</button>
+                  <button type="button" role="option" data-value="1.25">Large</button>
+                  <button type="button" role="option" data-value="1.5">Extra large</button>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-        <div class="setting-control setting-toggle-row">
-          <span class="setting-label"
-            ><strong>Volume above 100%</strong
-            ><small>Boost up to 200% · may distort audio</small></span
-          >
-          <label class="setting-switch"
-            ><input
-              id="volumeBoostToggle"
-              type="checkbox"
-              role="switch"
-              aria-label="Allow volume above 100 percent" /><span></span
-          ></label>
+          <div class="settings-group">
+            <div class="settings-group-title">Audio</div>
+            <div class="setting-toggle-row">
+              <span class="setting-label"
+                ><strong>Volume above 100%</strong
+                ><small>Boost up to 200% · may distort audio</small></span
+              >
+              <label class="setting-switch"
+                ><input
+                  id="volumeBoostToggle"
+                  type="checkbox"
+                  role="switch"
+                  aria-label="Allow volume above 100 percent" /><span></span
+              ></label>
+            </div>
+          </div>
+          <div class="settings-group">
+            <div class="settings-group-title">Live captions</div>
+            <div class="caption-state" id="captionState" aria-live="polite">Off</div>
+            <div class="setting-field">
+              <span class="setting-field-label">Language</span>
+              <div class="setting-control">
+                <button
+                  class="setting-select"
+                  id="captionModeButton"
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded="false"
+                >
+                  <span>Off</span
+                  ><svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="currentColor"
+                      stroke="none"
+                      d="M4.22 8.47c.3-.3.77-.3 1.06 0L12 15.19l6.72-6.72a.75.75 0 1 1 1.06 1.06l-7.25 7.25c-.3.3-.77.3-1.06 0L4.22 9.53a.75.75 0 0 1 0-1.06Z"
+                    />
+                  </svg>
+                </button>
+                <div
+                  class="setting-options hidden"
+                  id="captionModeOptions"
+                  role="listbox"
+                  aria-label="Live caption language"
+                ></div>
+              </div>
+            </div>
+            <div class="setting-field">
+              <span class="setting-field-label">Model</span>
+              <div class="setting-control">
+                <button
+                  class="setting-select"
+                  id="captionModelButton"
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded="false"
+                >
+                  <span>Fast</span
+                  ><svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="currentColor"
+                      stroke="none"
+                      d="M4.22 8.47c.3-.3.77-.3 1.06 0L12 15.19l6.72-6.72a.75.75 0 1 1 1.06 1.06l-7.25 7.25c-.3.3-.77.3-1.06 0L4.22 9.53a.75.75 0 0 1 0-1.06Z"
+                    />
+                  </svg>
+                </button>
+                <div
+                  class="setting-options hidden"
+                  id="captionModelOptions"
+                  role="listbox"
+                  aria-label="Live caption model"
+                ></div>
+              </div>
+            </div>
+            <p class="caption-hint" id="captionHint" hidden></p>
+            <div class="caption-download" id="captionDownloadRow" hidden>
+              <small class="caption-download-text" id="captionDownloadText"></small>
+              <button class="caption-download-button" id="captionDownload" type="button">
+                Download
+              </button>
+              <div class="caption-progress" id="captionProgressTrack" hidden>
+                <span id="captionProgress"></span>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
       <div

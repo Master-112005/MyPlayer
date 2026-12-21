@@ -2,6 +2,22 @@ const { contextBridge, ipcRenderer } = require('electron');
 const { pathToFileURL } = require('node:url');
 require('electron-mpv-video/preload').exposeMpvApi();
 
+// ipcRenderer.invoke wraps main-process errors with a long Electron prefix;
+// callers only want the caption engine's own message.
+function captionInvoke(channel, ...args) {
+  return ipcRenderer.invoke(channel, ...args).catch((error) => {
+    const message = String(error?.message || error)
+      .replace(/^Error invoking remote method '[^']+':\s*/, '')
+      .replace(/^(?:Error|CaptionException):\s*/, '');
+    throw new Error(message);
+  });
+}
+function captionListener(channel, callback) {
+  const listener = (_event, data) => callback(data);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
 contextBridge.exposeInMainWorld('player', {
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
   scanFolder: folder => ipcRenderer.invoke('scan-folder', folder),
@@ -71,6 +87,16 @@ contextBridge.exposeInMainWorld('player', {
   getVideoShrunk: () => ipcRenderer.invoke('get-video-shrunk'),
   getCinemaVolumeBoost: () => ipcRenderer.invoke('cinema-volume-boost-get'),
   setCinemaVolumeBoost: enabled => ipcRenderer.invoke('cinema-volume-boost-set', enabled),
+  captionStatus: () => captionInvoke('caption-status'),
+  downloadCaptionModel: params => captionInvoke('caption-model-download', params),
+  cancelCaptionDownload: () => captionInvoke('caption-model-cancel'),
+  deleteCaptionModel: params => captionInvoke('caption-model-delete', params),
+  startCaptions: params => captionInvoke('captions-start', params),
+  updateCaptionPlayhead: params => captionInvoke('captions-playhead', params),
+  stopCaptions: params => captionInvoke('captions-stop', params),
+  onCaptionCues: callback => captionListener('captions-cues', callback),
+  onCaptionState: callback => captionListener('captions-state', callback),
+  onCaptionModelProgress: callback => captionListener('captions-model-progress', callback),
   getCinemaTapToggle: () => ipcRenderer.invoke('cinema-tap-toggle-get'),
   setCinemaTapToggle: enabled => ipcRenderer.invoke('cinema-tap-toggle-set', enabled),
   onCinemaTapToggleChanged: callback => {

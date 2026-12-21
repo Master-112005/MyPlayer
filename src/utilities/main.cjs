@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const { shareFiles, cancelActiveShare, copyFilesToClipboard, readClipboardFiles } = require('./share.cjs');
+const { CaptionEngine } = require('./captions.cjs');
 const sourceRoot = path.resolve(__dirname, '..');
 const projectRoot = path.resolve(sourceRoot, '..');
 const audioExtensions = new Set(['.mp3', '.m4a', '.aac', '.wav', '.flac', '.ogg', '.opus', '.wma', '.aiff', '.aif']);
@@ -438,6 +439,25 @@ async function saveCinemaSettings(patch) {
   }
 }
 
+// Live captions engine: created on first use so its directories are only
+// touched once the app is ready.
+let captionEngine = null;
+function getCaptionEngine() {
+  if (!captionEngine) captionEngine = new CaptionEngine({ app });
+  return captionEngine;
+}
+function captionEventAllowed(event) {
+  const sender = event?.sender;
+  if (!sender) return false;
+  return Boolean(
+    (mainWindow && !mainWindow.isDestroyed() && sender === mainWindow.webContents)
+    || (videoWindow && !videoWindow.isDestroyed() && sender === videoWindow.webContents)
+  );
+}
+function captionVideoAllowed(event) {
+  return Boolean(videoWindow && !videoWindow.isDestroyed() && event?.sender === videoWindow.webContents);
+}
+
 function validVideoPath(filePath) {
   return typeof filePath === 'string' && path.isAbsolute(filePath) && videoExtensions.has(path.extname(filePath).toLowerCase());
 }
@@ -813,6 +833,7 @@ function createVideoWindow(filePath, title) {
       videoWindow = null;
       activeVideoItem = null;
       videoWindowClosing = false;
+      captionEngine?.stop();
     }
     clearTimeout(videoStableTimer);
     videoRendererRecoveryPending = false;
@@ -1712,6 +1733,34 @@ ipcMain.handle('cinema-tap-toggle-set', async (event, enabled) => {
   if (videoWindow && !videoWindow.isDestroyed()) videoWindow.webContents.send('cinema-tap-toggle-changed', enabled);
   return true;
 });
+ipcMain.handle('caption-status', event => {
+  if (!captionEventAllowed(event)) return { available: false, reason: 'Live captions are unavailable right now.', models: [] };
+  return getCaptionEngine().status();
+});
+ipcMain.handle('caption-model-download', async (event, params) => {
+  if (!captionEventAllowed(event)) throw new Error('Live captions are unavailable right now.');
+  return getCaptionEngine().downloadModel(params?.model, event.sender);
+});
+ipcMain.handle('caption-model-cancel', event => {
+  if (!captionEventAllowed(event)) return false;
+  return getCaptionEngine().cancelDownload();
+});
+ipcMain.handle('caption-model-delete', async (event, params) => {
+  if (!captionEventAllowed(event)) throw new Error('Live captions are unavailable right now.');
+  return getCaptionEngine().deleteModel(params?.model);
+});
+ipcMain.handle('captions-start', (event, params) => {
+  if (!captionVideoAllowed(event)) throw new Error('Live captions only run while a video is playing.');
+  return getCaptionEngine().start(params || {}, event.sender);
+});
+ipcMain.handle('captions-playhead', (event, params) => {
+  if (!captionVideoAllowed(event)) return false;
+  return getCaptionEngine().updatePlayhead(params || {});
+});
+ipcMain.handle('captions-stop', event => {
+  if (!captionEventAllowed(event)) return false;
+  return getCaptionEngine().stop();
+});
 ipcMain.handle('set-video-aspect', (event, width, height) => {
   if (!videoWindow || videoWindow.isDestroyed() || event.sender !== videoWindow.webContents || !Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width > 10000 || height > 10000) return false;
   const aspect = width / height;
@@ -2233,6 +2282,7 @@ app.whenReady().then(async () => {
 });
 app.on('before-quit', () => {
   cancelActiveShare();
+  captionEngine?.shutdown();
   musicFolderWatcher?.close();
   clearTimeout(musicFolderWatchTimer);
   closePhotoFolderWatchers();

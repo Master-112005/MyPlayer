@@ -1,4 +1,12 @@
 import { defineMpvVideoElement } from '../../../node_modules/electron-mpv-video/dist/renderer/index.js';
+import {
+  CAPTION_MODES,
+  DEFAULT_CAPTION_SETTINGS,
+  LiveCaptions,
+  describeCaptionState,
+  normalizeCaptionSettings
+} from './captions.js';
+import { SubtitleTrack } from './subtitles.js';
 
 defineMpvVideoElement();
 
@@ -61,6 +69,26 @@ let subtitleSettings = (() => {
     };
   } catch { return { position: 'bottom', size: '1' }; }
 })();
+const captionSettingsKey = 'mycinema-caption-settings';
+const FALLBACK_CAPTION_MODELS = [
+  { id: 'whisper-base', label: 'Fast', approxMb: 150, installed: false },
+  { id: 'whisper-small', label: 'Accurate', approxMb: 370, installed: false }
+];
+function loadCaptionSettings() {
+  try { return normalizeCaptionSettings(JSON.parse(localStorage.getItem(captionSettingsKey) || '{}')); }
+  catch { return { ...DEFAULT_CAPTION_SETTINGS }; }
+}
+let captionSettings = loadCaptionSettings();
+let captionAudioTrack = null;
+const subtitleTrack = new SubtitleTrack($('subtitleLayer'));
+const liveCaptions = new LiveCaptions({
+  subtitles: subtitleTrack,
+  getConfig: () => captionSettings,
+  onChange: () => {
+    renderCaptionStatus();
+    syncCaptionOptionControls();
+  }
+});
 
 // A failed promise or stray exception in the player must never take the window
 // down or leave it half-working; log it quietly and keep playing.
@@ -114,18 +142,29 @@ async function closePlayer() {
     saveCurrentPosition(),
     new Promise(resolve => setTimeout(resolve, 500))
   ]);
-  await Promise.all([saved, fadePlayerOut()]);
+  const captionsStopped = Promise.race([
+    liveCaptions.stop({ release: true }),
+    new Promise(resolve => setTimeout(resolve, 500))
+  ]);
+  await Promise.all([saved, captionsStopped, fadePlayerOut()]);
   window.player.close();
 }
 
 async function applySubtitleSettings() {
   updateSubtitleSettingOptions();
+  applySubtitleOverlaySettings();
   try {
     await Promise.all([
       video.setSubtitlePosition(subtitleSettings.position === 'top' ? 0 : 100),
       video.setSubtitleScale(Number(subtitleSettings.size))
     ]);
   } catch (error) { reportError(`Could not apply subtitle settings: ${error.message || error}`); }
+}
+function applySubtitleOverlaySettings() {
+  const layer = $('subtitleLayer');
+  if (!layer) return;
+  layer.classList.toggle('is-top', subtitleSettings.position === 'top');
+  layer.style.setProperty('--sub-size', String(subtitleSettings.size || '1'));
 }
 
 function updateSubtitleSettingOptions() {
@@ -147,11 +186,150 @@ function updateSubtitleSettingOptions() {
 }
 
 function closeSubtitleSettingMenus(except = '') {
-  for (const id of ['subtitlePositionOptions', 'subtitleSizeOptions']) {
+  const menus = {
+    subtitlePositionOptions: 'subtitlePositionButton',
+    subtitleSizeOptions: 'subtitleSizeButton',
+    captionModeOptions: 'captionModeButton',
+    captionModelOptions: 'captionModelButton'
+  };
+  for (const [id, buttonId] of Object.entries(menus)) {
     if (id === except) continue;
-    $(id).classList.add('hidden');
-    $(`${id === 'subtitlePositionOptions' ? 'subtitlePosition' : 'subtitleSize'}Button`).setAttribute('aria-expanded', 'false');
+    $(id)?.classList.add('hidden');
+    $(id)?.classList.remove('open-up');
+    $(buttonId)?.setAttribute('aria-expanded', 'false');
   }
+}
+
+// ---------- live captions ----------
+
+function formatMegabytes(bytes) {
+  return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
+}
+function patchCaptions(patch) {
+  captionSettings = normalizeCaptionSettings({ ...captionSettings, ...patch });
+  try { localStorage.setItem(captionSettingsKey, JSON.stringify(captionSettings)); } catch {}
+}
+function captionModels() {
+  const models = liveCaptions.status?.models;
+  return Array.isArray(models) && models.length ? models : FALLBACK_CAPTION_MODELS;
+}
+function selectedCaptionModel() {
+  const models = captionModels();
+  return liveCaptions.modelInfo(captionSettings.model)
+    || models.find(model => model.id === captionSettings.model)
+    || models[0]
+    || null;
+}
+/** (Re)start captioning at the playhead; a no-op while captions are off. */
+function startLiveCaptions({ fresh = true } = {}) {
+  if (!currentFilePath || captionSettings.mode === 'off') return Promise.resolve(false);
+  const position = playbackStateReady ? playbackState.currentTime : 0;
+  const duration = playbackState.duration > 0 ? playbackState.duration : 0;
+  return liveCaptions.start({ id: currentFilePath, path: currentFilePath }, position, {
+    audioTrack: captionAudioTrack,
+    fresh,
+    duration
+  });
+}
+function noteCaptionSeek(position) {
+  if (!liveCaptions.active) return;
+  if (Number.isFinite(position)) liveCaptions.seeked(Math.max(0, position));
+}
+/** A chosen subtitle track replaces generated captions rather than mixing with them. */
+async function disableCaptionsForSubtitle() {
+  if (!liveCaptions.active) return;
+  patchCaptions({ mode: 'off' });
+  await liveCaptions.stop();
+  renderCaptionOptions();
+}
+function renderCaptionStatus() {
+  const state = $('captionState');
+  if (!state) return;
+  state.textContent = describeCaptionState(liveCaptions, captionSettings);
+  const status = liveCaptions.status;
+  const model = selectedCaptionModel();
+  const download = liveCaptions.download;
+  // Keep the model Download row visible whenever the selected model is
+  // missing (or the engine itself needs installing), so it can be
+  // pre-downloaded even while captions are Off.
+  const needsModel = liveCaptions.supported && model
+    && (!model.installed || Boolean(status && !status.available));
+
+  let hint = '';
+  if (!liveCaptions.supported) hint = 'Live captions need the desktop player.';
+  else if (status && !status.available) hint = status.reason || '';
+  else if (captionSettings.mode === 'ja' || captionSettings.mode === 'ko') {
+    hint = 'Tip: the Accurate model is much better at Japanese and Korean.';
+  }
+  $('captionHint').textContent = hint;
+  $('captionHint').hidden = !hint;
+
+  $('captionDownloadRow').hidden = !(needsModel || download);
+  if (download) {
+    const percent = download.total > 0 ? Math.min(100, (download.received / download.total) * 100) : 0;
+    $('captionDownloadText').textContent = download.total
+      ? `Downloading ${formatMegabytes(download.received)} of ${formatMegabytes(download.total)}`
+      : 'Downloading…';
+    $('captionProgress').style.width = `${percent}%`;
+    $('captionDownload').textContent = 'Cancel';
+  } else if (needsModel) {
+    $('captionDownloadText').textContent = `One-time download of about ${model.approxMb} MB. Captions then work offline.`;
+    $('captionProgress').style.width = '0%';
+    $('captionDownload').textContent = 'Download';
+  }
+  $('captionProgressTrack').hidden = !download;
+}
+function syncCaptionOptionControls() {
+  const modeButton = $('captionModeButton');
+  const modeOptions = $('captionModeOptions');
+  if (!modeButton || !modeOptions) return;
+  const modeDef = CAPTION_MODES.find(entry => entry.value === captionSettings.mode) || CAPTION_MODES[0];
+  modeButton.querySelector('span').textContent = modeDef.label;
+  for (const option of modeOptions.querySelectorAll('[role="option"]')) {
+    const active = option.dataset.value === captionSettings.mode;
+    option.classList.toggle('selected', active);
+    option.setAttribute('aria-selected', String(active));
+  }
+
+  const models = captionModels();
+  const selected = models.find(model => model.id === captionSettings.model) || models[0];
+  const modelButton = $('captionModelButton');
+  const modelOptions = $('captionModelOptions');
+  if (!selected || !modelButton || !modelOptions) return;
+  modelButton.querySelector('span').textContent = `${selected.label}${selected.installed ? ' · Installed' : ''}`;
+  const signature = models.map(model => `${model.id}:${model.label}:${model.installed ? 1 : 0}`).join('|');
+  if (modelOptions.dataset.signature !== signature) {
+    modelOptions.dataset.signature = signature;
+    modelOptions.replaceChildren(...models.map(model => {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.role = 'option';
+      option.dataset.value = model.id;
+      option.textContent = `${model.label}${model.installed ? ' · Installed' : ` · ~${model.approxMb} MB`}`;
+      option.title = model.note || '';
+      return option;
+    }));
+  }
+  for (const option of modelOptions.querySelectorAll('[role="option"]')) {
+    const active = option.dataset.value === captionSettings.model;
+    option.classList.toggle('selected', active);
+    option.setAttribute('aria-selected', String(active));
+  }
+}
+function renderCaptionOptions() {
+  const modeOptions = $('captionModeOptions');
+  if (modeOptions && !modeOptions.children.length) {
+    modeOptions.replaceChildren(...CAPTION_MODES.map(({ value, label }) => {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.role = 'option';
+      option.dataset.value = value;
+      option.textContent = label;
+      return option;
+    }));
+  }
+  syncCaptionOptionControls();
+  renderCaptionStatus();
 }
 
 function timeText(seconds) {
@@ -169,10 +347,18 @@ function showControls() {
   clearTimeout(hideTimer);
   hideTimer = setTimeout(hideControls, 5000);
 }
+function closePlayerSettings() {
+  $('playerSettings').classList.add('hidden');
+  $('videoSettingsButton').setAttribute('aria-expanded', 'false');
+  closeSubtitleSettingMenus();
+}
 function hideControls() {
+  // Keep the sheet open (and the toolbar visible) while the user is reading
+  // settings; closing it restarts the auto-hide timer.
+  if (!$('playerSettings').classList.contains('hidden')) return;
   controls.forEach(control => control.classList.add('faded'));
   $('trackMenu').classList.add('hidden');
-  $('playerSettings').classList.add('hidden');
+  closePlayerSettings();
 }
 function showKeyboardStatus(message) {
   const status = $('keyboardStatus');
@@ -231,8 +417,11 @@ function updateProgress(info = null) {
   if (scrubbing) {
     const scrubTime = duration ? scrubValue / 1000 * duration : 0;
     setTimeLabels(scrubTime, duration);
+    subtitleTrack.update(scrubTime);
     return;
   }
+  liveCaptions.tick(current);
+  subtitleTrack.update(current);
   setTimeLabels(current, duration);
   const slider = duration ? String(Math.round(current / duration * 1000)) : '0';
   if (slider !== lastUiSlider) {
@@ -268,6 +457,11 @@ async function openVideo(filePath, title) {
   await volumeSettingsReady;
   if (closing || generation !== openGeneration) return;
   if (currentFilePath) await saveCurrentPosition();
+  if (closing || generation !== openGeneration) return;
+  // A new video starts its own caption session once it is open, and audio
+  // track ids only make sense for the file that is currently loaded.
+  captionAudioTrack = null;
+  await liveCaptions.stop();
   if (closing || generation !== openGeneration) return;
   clearTimeout(resumeTimer);
   pendingResume = null;
@@ -305,6 +499,7 @@ async function openVideo(filePath, title) {
       duration: Number(duration) || 0,
       paused: Boolean(playback.paused)
     });
+    void startLiveCaptions({ fresh: true });
     if (saved?.position >= 10 && saved.position < (duration || saved.duration) - 10) {
       pendingResume = { filePath, position: saved.position };
       if (recoveryPending) {
@@ -333,6 +528,7 @@ async function openVideo(filePath, title) {
     $('player').classList.remove('video-opening');
   } catch (error) {
     if (generation !== openGeneration) return;
+    void liveCaptions.stop();
     $('player').classList.remove('video-opening');
     clearInterval(progressTimer);
     progressTimer = null;
@@ -362,11 +558,16 @@ async function continueFromSavedPosition() {
     }
     const target = info.duration > 0 ? Math.min(position, Math.max(0, info.duration - 1)) : position;
     await video.seek(target);
+    noteCaptionSeek(target);
     await video.play();
   } catch (error) { reportError(`Could not resume this video: ${error.message || error}`); }
 }
 function seekBy(seconds) {
-  video.seekRelative(seconds).catch(error => reportError(`Seek failed: ${error.message || error}`));
+  video.seekRelative(seconds)
+    .then(async () => {
+      try { noteCaptionSeek((await video.getPlaybackInfo()).currentTime); } catch {}
+    })
+    .catch(error => reportError(`Seek failed: ${error.message || error}`));
 }
 async function seekToPercentage(percent) {
   try {
@@ -376,6 +577,7 @@ async function seekToPercentage(percent) {
       playbackState = { ...playbackState, currentTime: position, duration };
       ended = false;
       await video.seek(position);
+      noteCaptionSeek(position);
       updateProgress();
       showKeyboardStatus(timeText(position));
     }
@@ -396,6 +598,7 @@ function seekForKeyboard(seconds) {
       const position = Math.max(0, Math.min(duration, currentTime + amount));
       ended = false;
       await video.seekRelative(amount);
+      noteCaptionSeek(position);
       showKeyboardStatus(timeText(position));
     } catch (error) { reportError(`Seek failed: ${error.message || error}`); }
   }, 70);
@@ -423,6 +626,7 @@ function togglePlay() {
         if (ended || (duration > 0 && currentTime >= duration - 0.5)) {
           await video.seek(0);
           ended = false;
+          noteCaptionSeek(0);
         }
         await video.play();
       } else await video.pause();
@@ -470,6 +674,13 @@ async function showTrackMenu(type, anchor) {
       item.addEventListener('click', async () => {
         try {
           await video.selectTrack(type, String(track.id));
+          if (type === 'audio') {
+            const numeric = Number(track.id);
+            captionAudioTrack = track.id !== 'no' && Number.isInteger(numeric) && numeric > 0 ? numeric : null;
+            if (liveCaptions.active) void startLiveCaptions({ fresh: true });
+          } else if (track.id !== 'no' && liveCaptions.active) {
+            await disableCaptionsForSubtitle();
+          }
           menu.classList.add('hidden');
           showControls();
         } catch (error) { reportError(`Could not change ${type === 'audio' ? 'audio' : 'subtitle'} track: ${error.message || error}`); }
@@ -494,6 +705,13 @@ async function cycleTrack(type, keyboard = false) {
     const current = options.findIndex(track => track.selected);
     const next = options[(current + 1) % options.length];
     await video.selectTrack(type, String(next.id));
+    if (type === 'audio') {
+      const numeric = Number(next.id);
+      captionAudioTrack = next.id !== 'no' && Number.isInteger(numeric) && numeric > 0 ? numeric : null;
+      if (liveCaptions.active) void startLiveCaptions({ fresh: true });
+    } else if (type === 'sub' && next.id !== 'no' && liveCaptions.active) {
+      await disableCaptionsForSubtitle();
+    }
     $('trackMenu').classList.add('hidden');
     if (keyboard) showKeyboardStatus(next.id === 'no' ? (type === 'audio' ? 'Audio off' : 'Subtitles off') : (type === 'audio' ? 'Audio: ' : 'Subtitles: ') + trackName(next, type));
   } catch (error) {
@@ -705,15 +923,35 @@ $('shrinkWindow').addEventListener('click', () => {
 $('videoSettingsButton').addEventListener('click', () => {
   const panel = $('playerSettings');
   showControls();
-  panel.classList.toggle('hidden');
+  if (!panel.classList.contains('hidden')) {
+    closePlayerSettings();
+    showControls();
+    return;
+  }
+  panel.classList.remove('hidden');
+  $('videoSettingsButton').setAttribute('aria-expanded', 'true');
+  panel.querySelector('.player-settings-scroll')?.scrollTo({ top: 0 });
   updateSubtitleSettingOptions();
+  renderCaptionOptions();
+  if (!liveCaptions.download) void liveCaptions.refresh();
+});
+$('playerSettingsClose').addEventListener('click', () => {
+  closePlayerSettings();
+  showControls();
+  $('videoSettingsButton').focus();
 });
 function toggleSubtitleSettingMenu(buttonId, menuId) {
+  const button = $(buttonId);
   const menu = $(menuId);
   const opening = menu.classList.contains('hidden');
   closeSubtitleSettingMenus(menuId);
   menu.classList.toggle('hidden', !opening);
-  $(buttonId).setAttribute('aria-expanded', String(opening));
+  button.setAttribute('aria-expanded', String(opening));
+  if (opening) {
+    // Options expand in place inside the scrolling panel, so bring the whole
+    // list into view instead of letting it sit below the fold.
+    requestAnimationFrame(() => menu.scrollIntoView?.({ block: 'nearest' }));
+  }
 }
 function chooseSubtitleSetting(kind, value) {
   subtitleSettings = { ...subtitleSettings, [kind]: value };
@@ -730,6 +968,53 @@ $('subtitlePositionOptions').addEventListener('click', event => {
 $('subtitleSizeOptions').addEventListener('click', event => {
   const option = event.target.closest('[role="option"]');
   if (option) chooseSubtitleSetting('size', option.dataset.value);
+});
+$('captionModeButton').addEventListener('click', () => toggleSubtitleSettingMenu('captionModeButton', 'captionModeOptions'));
+$('captionModelButton').addEventListener('click', () => toggleSubtitleSettingMenu('captionModelButton', 'captionModelOptions'));
+$('captionModeOptions').addEventListener('click', async event => {
+  const option = event.target.closest('[role="option"]');
+  if (!option) return;
+  patchCaptions({ mode: option.dataset.value });
+  closeSubtitleSettingMenus();
+  if (captionSettings.mode === 'off') {
+    await liveCaptions.stop();
+  } else {
+    if (!liveCaptions.status) await liveCaptions.refresh();
+    const started = await startLiveCaptions({ fresh: true });
+    if (started) showKeyboardStatus('Preparing captions…');
+  }
+  renderCaptionOptions();
+});
+$('captionModelOptions').addEventListener('click', async event => {
+  const option = event.target.closest('[role="option"]');
+  if (!option) return;
+  patchCaptions({ model: option.dataset.value });
+  closeSubtitleSettingMenus();
+  if (captionSettings.mode !== 'off') await startLiveCaptions({ fresh: true });
+  renderCaptionOptions();
+});
+$('captionDownload').addEventListener('click', async () => {
+  if (liveCaptions.download) {
+    void liveCaptions.cancelDownload();
+    return;
+  }
+  const ok = await liveCaptions.downloadModel(captionSettings.model);
+  renderCaptionOptions();
+  if (ok) {
+    showKeyboardStatus('Model ready · starting captions');
+    if (captionSettings.mode !== 'off') await startLiveCaptions({ fresh: true });
+  } else if (liveCaptions.state.message) {
+    showKeyboardStatus(liveCaptions.state.message);
+  }
+});
+// Caption settings are shared with the library settings panel through localStorage.
+window.addEventListener('storage', event => {
+  if (event.key !== captionSettingsKey) return;
+  captionSettings = loadCaptionSettings();
+  renderCaptionOptions();
+  if (!liveCaptions.download) void liveCaptions.refresh();
+  if (captionSettings.mode === 'off') void liveCaptions.stop();
+  else if (currentFilePath) void startLiveCaptions({ fresh: true });
 });
 $('timeline').addEventListener('pointerdown', () => {
   scrubbing = true;
@@ -749,6 +1034,7 @@ $('timeline').addEventListener('change', async () => {
       const target = value / 1000 * duration;
       playbackState = { ...playbackState, currentTime: target, duration };
       await video.seek(target);
+      noteCaptionSeek(target);
     }
   } catch (error) { reportError(`Seek failed: ${error.message || error}`); }
   updateProgress();
@@ -778,6 +1064,7 @@ $('player').addEventListener('dblclick', event => {
 $('close').addEventListener('click', () => { void closePlayer(); });
 window.addEventListener('beforeunload', () => {
   void saveCurrentPosition();
+  void liveCaptions.stop({ release: true });
   closing = true;
   clearInterval(progressTimer);
   clearTimeout(hideTimer);
@@ -795,12 +1082,24 @@ document.addEventListener('mouseleave', () => {
 });
 document.addEventListener('click', event => {
   if (!event.target.closest('#trackMenu, #audioTrack, #subtitleTrack')) $('trackMenu').classList.add('hidden');
-  if (!event.target.closest('#playerSettings, #videoSettingsButton')) $('playerSettings').classList.add('hidden');
-  if (!event.target.closest('#playerSettings')) closeSubtitleSettingMenus();
+  if (!event.target.closest('#playerSettings, #videoSettingsButton')) {
+    if (!$('playerSettings').classList.contains('hidden')) {
+      closePlayerSettings();
+      showControls();
+    }
+  }
+  else if (!event.target.closest('.setting-control')) closeSubtitleSettingMenus();
 });
 document.addEventListener('keydown', event => {
   if (document.querySelector('dialog[open]')) return;
   const target = event.target instanceof Element ? event.target : null;
+  if (event.key === 'Escape' && !$('playerSettings').classList.contains('hidden')) {
+    closePlayerSettings();
+    showControls();
+    $('videoSettingsButton').focus();
+    event.preventDefault();
+    return;
+  }
   if ((target && target.closest('input,textarea,select,[contenteditable="true"],.setting-select,.setting-options')) || event.metaKey || event.shiftKey || event.ctrlKey && event.altKey) return;
   const key = event.key.toLowerCase();
   let handled = true;
@@ -833,6 +1132,8 @@ document.addEventListener('keydown', event => {
   }
 });
 
+renderCaptionOptions();
+void liveCaptions.refresh();
 const initialPath = params.get('filePath');
 if (initialPath) openVideo(initialPath, params.get('title'));
 updateProgress();
