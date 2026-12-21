@@ -66,7 +66,7 @@ contextBridge.exposeInMainWorld('player', {
     return () => ipcRenderer.removeListener('photo-open', listener);
   },
   onPhotosChanged: callback => {
-    const listener = () => callback();
+    const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('photos-changed', listener);
     return () => ipcRenderer.removeListener('photos-changed', listener);
   },

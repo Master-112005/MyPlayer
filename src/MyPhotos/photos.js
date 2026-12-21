@@ -434,14 +434,19 @@ function startThumbJobs() {
   }
 }
 
+// Thumbnails are keyed by file version, not just path, so an edited photo that
+// was saved over the original never shows its old thumbnail.
+const thumbKey = photo => `${photo.path}|${photo.modifiedAt || 0}|${photo.size || 0}`;
+
 async function loadThumbnail(card, photo) {
-  if (thumbCache.has(photo.path)) {
-    applyThumbnail(card, thumbCache.get(photo.path));
+  const cacheKey = thumbKey(photo);
+  if (thumbCache.has(cacheKey)) {
+    applyThumbnail(card, thumbCache.get(cacheKey));
     return;
   }
   let url = '';
   if (isDirectThumbnail(photo)) {
-    url = playerApi.photoFileUrl(photo.path);
+    url = `${playerApi.photoFileUrl(photo.path)}?v=${Math.round(photo.modifiedAt || 0)}-${photo.size || 0}`;
   } else if (scrolling && thumbMisses.has(photo.path)) {
     // Already known to need a fresh rendition; do not even ask the main
     // process while the grid is moving.
@@ -470,7 +475,7 @@ async function loadThumbnail(card, photo) {
     return;
   }
   thumbMisses.delete(photo.path);
-  thumbCache.set(photo.path, url);
+  thumbCache.set(cacheKey, url);
   while (thumbCache.size > 1600) thumbCache.delete(thumbCache.keys().next().value);
   if (card.isConnected) applyThumbnail(card, url);
 }
@@ -611,6 +616,8 @@ function samePhotoPaths(left, right) {
   if (left.length !== right.length) return false;
   for (let index = 0; index < left.length; index++) {
     if (left[index].path !== right[index].path) return false;
+    // An edited photo keeps its path but gets a new size / modified time.
+    if (left[index].modifiedAt !== right[index].modifiedAt || left[index].size !== right[index].size) return false;
   }
   return true;
 }
@@ -1603,12 +1610,16 @@ async function boot() {
 
   if (playerApi.onPhotosChanged) {
     let timer;
-    playerApi.onPhotosChanged(() => {
+    const refreshSoon = (delay = 400) => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (state.busy) return;
+        // Do not drop the refresh while a copy/delete is running; retry.
+        if (state.busy) { refreshSoon(600); return; }
         refreshLibrary({ silent: true, keepScroll: true });
-      }, 400);
+      }, delay);
+    };
+    playerApi.onPhotosChanged(payload => {
+      refreshSoon(payload?.paths?.length ? 60 : 400);
     });
   }
 }

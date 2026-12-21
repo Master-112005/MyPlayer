@@ -1625,7 +1625,7 @@ ipcMain.handle('set-photo-fullscreen', async (event, fullscreen) => {
     geometryBusy.delete(window);
   }
 });
-ipcMain.handle('save-photo-edit', async (event, filePath, data, format, mode) => {
+async function savePhotoEditToDisk(event, filePath, data, format, mode) {
   if (!photoWindow || event.sender !== photoWindow.webContents || !validPhotoPath(filePath)) return null;
   if (format !== 'jpeg' && format !== 'png' && format !== 'webp') return null;
   let buffer = null;
@@ -1671,6 +1671,15 @@ ipcMain.handle('save-photo-edit', async (event, filePath, data, format, mode) =>
     console.warn('Could not save edited photo:', error.message);
   }
   return null;
+}
+ipcMain.handle('save-photo-edit', async (event, filePath, data, format, mode) => {
+  const saved = await savePhotoEditToDisk(event, filePath, data, format, mode);
+  // Tell the gallery right away; waiting for the folder watcher is slow and
+  // not reliable, which left edited photos missing until a manual refresh.
+  if (saved && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('photos-changed', { paths: [saved], replaced: mode === 'overwrite' });
+  }
+  return saved;
 });
 ipcMain.handle('choose-video-folder', async () => {
   const result = await dialog.showOpenDialog(mainWindow, { title: 'Choose your video folder', properties: ['openDirectory'] });

@@ -162,7 +162,7 @@ export function createPhotoEditor({
   }
 
   function outputSize(image, settings, maxDim, showFull) {
-    const { rotatedW, rotatedH } = geometryFor(settings, image);
+    const { rotation, rotatedW, rotatedH } = geometryFor(settings, image);
     const crop = showFull ? fullCrop() : normalizeCrop(settings.crop || fullCrop());
     const cropW = Math.max(1, crop.w * rotatedW);
     const cropH = Math.max(1, crop.h * rotatedH);
@@ -173,6 +173,7 @@ export function createPhotoEditor({
       cropX: crop.x * rotatedW,
       cropY: crop.y * rotatedH,
       scale,
+      rotation,
       rotatedW,
       rotatedH
     };
@@ -1459,6 +1460,14 @@ export function createPhotoEditor({
   async function save(mode = 'copy') {
     if (!state.open || !state.image || state.saving) return;
     setSaveMenu(false);
+    // A crop that is still being adjusted (Apply not pressed) must not be
+    // lost: commit the draft so the saved file matches what the user framed.
+    if (state.cropMode) {
+      const draft = normalizeCrop(state.cropDraft);
+      const isFull = draft.x <= 0.001 && draft.y <= 0.001 && draft.w >= 0.999 && draft.h >= 0.999;
+      state.settings.crop = isFull ? null : draft;
+      exitCropMode(false);
+    }
     const replace = mode === 'replace';
     const source = getCurrentPath();
     const format = replace
@@ -1491,10 +1500,12 @@ export function createPhotoEditor({
       const output = document.createElement('canvas');
       try {
         drawBase(output, exportImage, state.settings, { maxDim: EXPORT_MAX, showFull: false });
+        // The export canvas is brand new, so use a throwaway cache: sharing the
+        // preview cache could hand back an analysis of different pixels.
         renderAdjusted(output, state.settings, {
           draft: false,
           pixelScale: Math.max(1, Math.max(output.width, output.height) / PREVIEW_MAX),
-          cache: renderCache,
+          cache: new RenderCache(),
           baseCanvas: output
         });
       } finally {
@@ -1513,6 +1524,7 @@ export function createPhotoEditor({
       showToast(error.message || 'Could not save the edited photo');
       editHint.textContent = 'Nothing was changed on the original file';
       editSave.disabled = false;
+      if (state.open) { renderPreview(); scheduleThumbnails(); }
     } finally {
       state.saving = false;
     }
