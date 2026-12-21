@@ -5,7 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
-const { shareFiles, cancelActiveShare } = require('./share.cjs');
+const { shareFiles, cancelActiveShare, copyFilesToClipboard, readClipboardFiles } = require('./share.cjs');
 const sourceRoot = path.resolve(__dirname, '..');
 const projectRoot = path.resolve(sourceRoot, '..');
 const audioExtensions = new Set(['.mp3', '.m4a', '.aac', '.wav', '.flac', '.ogg', '.opus', '.wma', '.aiff', '.aif']);
@@ -1350,6 +1350,37 @@ ipcMain.handle('photo-reveal', (event, filePath) => {
   if (!validPhotoPath(filePath)) return false;
   try { shell.showItemInFolder(filePath); return true; } catch { return false; }
 });
+ipcMain.handle('photo-copy', async (event, paths) => {
+  const fromMain = mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
+  const fromViewer = photoWindow && !photoWindow.isDestroyed() && event.sender === photoWindow.webContents;
+  if (!fromMain && !fromViewer) return { ok: false, count: 0, reason: 'denied' };
+  if (process.platform !== 'win32') return { ok: false, count: 0, reason: 'unsupported' };
+  const requested = [...new Set((Array.isArray(paths) ? paths : [paths]).filter(validPhotoPath))];
+  const files = [];
+  for (const filePath of requested) {
+    if (await photoFileExists(filePath)) files.push(filePath);
+  }
+  if (!files.length) return { ok: false, count: 0, reason: 'no-files' };
+  const copied = await copyFilesToClipboard(files);
+  return copied
+    ? { ok: true, count: files.length }
+    : { ok: false, count: files.length, reason: 'clipboard-failed' };
+});
+
+ipcMain.handle('photo-clipboard-files', async event => {
+  const fromMain = mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
+  const fromViewer = photoWindow && !photoWindow.isDestroyed() && event.sender === photoWindow.webContents;
+  if (!fromMain && !fromViewer) return [];
+  if (process.platform !== 'win32') return [];
+  const files = await readClipboardFiles();
+  const photos = [];
+  for (const filePath of files) {
+    if (!validPhotoPath(filePath)) continue;
+    if (await photoFileExists(filePath)) photos.push(filePath);
+  }
+  return photos;
+});
+
 ipcMain.handle('photo-share', async (event, paths) => {
   const fromMain = event.sender === mainWindow?.webContents;
   const fromViewer = event.sender === photoWindow?.webContents;

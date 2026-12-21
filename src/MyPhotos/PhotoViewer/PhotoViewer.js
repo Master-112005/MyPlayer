@@ -705,7 +705,7 @@ function toggleFavorite() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Copying to another folder                                          */
+/* Copying to the clipboard                                           */
 /* ------------------------------------------------------------------ */
 
 let copying = false;
@@ -720,32 +720,10 @@ async function copyCurrent() {
   copying = true;
   copyButton.disabled = true;
   try {
-    const destination = await playerApi.choosePhotoDestination();
-    if (!destination) return;
-    const scan = await playerApi.scanPhotoTransfer({ paths: [path], destination });
-    if (!scan) {
-      showToast('That folder cannot be used as a destination');
-      return;
-    }
-    const ready = Array.isArray(scan.ready) ? scan.ready : [];
-    const conflicts = Array.isArray(scan.conflicts) ? scan.conflicts : [];
-    const blocked = Array.isArray(scan.blocked) ? scan.blocked : [];
-    if (!ready.length && !conflicts.length) {
-      showToast(blocked.length ? 'This photo is already in that folder' : 'Could not copy this photo');
-      return;
-    }
-    showToast('Copying photo…');
-    const result = await playerApi.transferPhotos({
-      paths: [path],
-      destination,
-      mode: 'copy',
-      onConflict: 'keep-both'
-    });
-    if (Array.isArray(result?.items) && result.items.length) {
-      showToast(`Copied to ${baseName(destination)}`);
-    } else {
-      showToast('Could not copy this photo');
-    }
+    const result = await playerApi.copyPhotos([path]);
+    if (result?.ok) showToast('Photo copied · press Ctrl+V to paste');
+    else if (!result?.count) showToast('This photo is no longer available');
+    else showToast('Could not copy this photo');
   } catch {
     showToast('Could not copy this photo');
   } finally {
@@ -926,6 +904,12 @@ function wireEvents() {
     if ((event.ctrlKey || event.metaKey) && event.shiftKey && (event.key === 's' || event.key === 'S')) {
       event.preventDefault();
       void shareCurrent();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && (event.key === 'c' || event.key === 'C')) {
+      if (window.getSelection()?.toString()) return;
+      event.preventDefault();
+      void copyCurrent();
       return;
     }
     if ((event.ctrlKey || event.metaKey) && event.shiftKey && (event.key === 'c' || event.key === 'C')) {

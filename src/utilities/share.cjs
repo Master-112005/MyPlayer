@@ -243,13 +243,13 @@ function cancelActiveShare() {
   activeShare = null;
 }
 
-function copyFilesToClipboard(listPath) {
+function copyListToClipboard(listPath) {
   return new Promise(resolve => {
     let child;
     try {
       child = spawn(powershellPath(), [
         '-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-Command',
-        "Set-Clipboard -LiteralPath @(Get-Content -LiteralPath $env:MYPLAYER_SHARE_LIST -Raw -Encoding UTF8 | ConvertFrom-Json)"
+        "$paths = @((Get-Content -LiteralPath $env:MYPLAYER_SHARE_LIST -Raw -Encoding UTF8 | ConvertFrom-Json) | ForEach-Object { [string]$_ }); Set-Clipboard -LiteralPath $paths"
       ], { windowsHide: true, stdio: 'ignore', env: { ...process.env, MYPLAYER_SHARE_LIST: listPath } });
     } catch {
       resolve(false);
@@ -258,6 +258,51 @@ function copyFilesToClipboard(listPath) {
     const timer = setTimeout(() => { try { child.kill(); } catch { /* ignore */ } resolve(false); }, 10000);
     child.on('error', () => { clearTimeout(timer); resolve(false); });
     child.on('exit', code => { clearTimeout(timer); resolve(code === 0); });
+  });
+}
+
+function copyFilesToClipboard(files) {
+  const list = (Array.isArray(files) ? files : [files]).filter(file => typeof file === 'string' && file);
+  if (!list.length || process.platform !== 'win32') return Promise.resolve(false);
+  let listPath;
+  try {
+    listPath = writeList(workDirectory(), list);
+  } catch {
+    return Promise.resolve(false);
+  }
+  return copyListToClipboard(listPath).finally(() => removeQuietly(listPath));
+}
+
+function readClipboardFiles() {
+  return new Promise(resolve => {
+    let child;
+    try {
+      child = spawn(powershellPath(), [
+        '-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-Command',
+        "$ErrorActionPreference = 'Stop'; try { $items = Get-Clipboard -Format FileDropList -ErrorAction Stop; if ($items) { ConvertTo-Json -InputObject @($items | ForEach-Object { $_.FullName }) -Compress } } catch { }"
+      ], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      resolve([]);
+      return;
+    }
+    let output = '';
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* ignore */ } resolve([]); }, 10000);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => { output += chunk; });
+    child.on('error', () => { clearTimeout(timer); resolve([]); });
+    child.on('exit', code => {
+      clearTimeout(timer);
+      if (code !== 0) { resolve([]); return; }
+      const text = output.trim();
+      if (!text) { resolve([]); return; }
+      try {
+        const parsed = JSON.parse(text);
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        resolve(list.filter(item => typeof item === 'string' && item));
+      } catch {
+        resolve([]);
+      }
+    });
   });
 }
 
@@ -344,9 +389,9 @@ async function shareFiles({ files, anchor, title }) {
   cancelActiveShare();
   // The helper is gone, so the list is still needed only for the clipboard fallback.
   let copied = false;
-  try { copied = await copyFilesToClipboard(listPath); } catch { copied = false; }
+  try { copied = await copyListToClipboard(listPath); } catch { copied = false; }
   removeQuietly(listPath);
   return { ok: false, copied, reason: outcome.reason };
 }
 
-module.exports = { shareFiles, cancelActiveShare };
+module.exports = { shareFiles, cancelActiveShare, copyFilesToClipboard, readClipboardFiles };

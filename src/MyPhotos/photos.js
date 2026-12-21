@@ -91,6 +91,7 @@ let activeThumbJobs = 0;
 const THUMB_IDLE = 5;
 let toastTimer;
 let sharingPhotos = false;
+let copyingPhotos = false;
 let searchTimer;
 let scrollIdleTimer = 0;
 let scrolling = false;
@@ -809,7 +810,7 @@ function syncSelectionUi() {
   const count = state.selected.size;
   photosAddButton.disabled = state.busy || count === 0;
   photosDeleteButton.disabled = state.busy || count === 0;
-  photosCopyButton.disabled = state.busy || count === 0;
+  photosCopyButton.disabled = state.busy || copyingPhotos || count === 0;
   photosShareButton.disabled = state.busy || count === 0;
   const shareLabel = count
     ? `Share ${count} selected ${count === 1 ? 'photo' : 'photos'}`
@@ -823,8 +824,8 @@ function syncSelectionUi() {
   photosDeleteButton.title = deleteLabel;
   photosDeleteButton.setAttribute('aria-label', deleteLabel);
   const copyLabel = count
-    ? `Copy ${count} selected ${count === 1 ? 'photo' : 'photos'} to a folder`
-    : 'Copy selected photos to a folder';
+    ? `Copy ${count} selected ${count === 1 ? 'photo' : 'photos'} to the clipboard`
+    : 'Copy selected photos to the clipboard';
   photosCopyButton.title = copyLabel;
   photosCopyButton.setAttribute('aria-label', copyLabel);
   for (const cell of photoGrid.querySelectorAll('.photo-cell')) {
@@ -1095,6 +1096,33 @@ async function shareSelectedPhotos() {
   }
 }
 
+async function copySelectedPhotos() {
+  if (state.busy || copyingPhotos) return;
+  const paths = selectedPaths();
+  if (!paths.length) {
+    showToast('Select photos first');
+    return;
+  }
+  copyingPhotos = true;
+  syncSelectionUi();
+  try {
+    const result = await playerApi.copyPhotos(paths);
+    if (result?.ok) {
+      const missing = paths.length - result.count;
+      showToast(`Copied ${pluralize(result.count, 'photo')}${missing ? ` · ${missing} no longer available` : ''} · press Ctrl+V to paste`);
+    } else if (!result?.count) {
+      showToast(paths.length === 1 ? 'That photo is no longer available' : 'Those photos are no longer available');
+    } else {
+      showToast('Could not copy the selected photos');
+    }
+  } catch {
+    showToast('Could not copy the selected photos');
+  } finally {
+    copyingPhotos = false;
+    syncSelectionUi();
+  }
+}
+
 async function deleteSelectedPhotos() {
   if (state.busy) return;
   const paths = selectedPaths();
@@ -1145,22 +1173,12 @@ async function deleteSelectedPhotos() {
   }
 }
 
-async function transferSelected(mode) {
-  if (state.busy) return;
-  const paths = selectedPaths();
-  if (!paths.length) {
-    showToast('Select photos first');
-    return;
-  }
+async function runPhotoTransfer({ paths, destination, mode = 'move' }) {
   const copying = mode === 'copy';
   const actionIng = copying ? 'Copying' : 'Moving';
   const actionPast = copying ? 'Copied' : 'Moved';
   const actionVerb = copying ? 'copy' : 'move';
   const actionPastLower = copying ? 'copied' : 'moved';
-  hideAddMenu();
-  const destination = await playerApi.choosePhotoDestination();
-  if (!destination) return;
-
   state.busy = true;
   syncSelectionUi();
   try {
@@ -1226,7 +1244,7 @@ async function transferSelected(mode) {
     if (!moved.length) {
       if (blocked.length) showToast('Those photos are already in that folder');
       else if (skipped.length) showToast(`No photos were ${actionPastLower} · ${pluralize(skipped.length, 'photo')} left in place`);
-      else showToast(`Could not ${actionVerb} the selected photos`);
+      else showToast(`Could not ${actionVerb} the photos`);
       return;
     }
 
@@ -1242,12 +1260,48 @@ async function transferSelected(mode) {
     await refreshLibrary({ silent: true, keepScroll: true });
   } catch (error) {
     console.warn(`Could not ${actionVerb} photos:`, error);
-    showToast(`Could not ${actionVerb} the selected photos`);
+    showToast(`Could not ${actionVerb} the photos`);
   } finally {
     await hideTransferProgress();
     state.busy = false;
     syncSelectionUi();
   }
+}
+
+async function transferSelected(mode) {
+  if (state.busy) return;
+  const paths = selectedPaths();
+  if (!paths.length) {
+    showToast('Select photos first');
+    return;
+  }
+  hideAddMenu();
+  const destination = await playerApi.choosePhotoDestination();
+  if (!destination) return;
+  await runPhotoTransfer({ paths, destination, mode });
+}
+
+async function pasteClipboardPhotos() {
+  if (state.busy) return;
+  const destination = state.folderFilter !== 'all'
+    ? state.folderFilter
+    : state.folders.length === 1 ? state.folders[0] : '';
+  if (!destination) {
+    showToast('Open a folder first, then press Ctrl+V to paste');
+    return;
+  }
+  let files = [];
+  try {
+    files = await playerApi.getClipboardPhotos();
+  } catch {
+    files = [];
+  }
+  const paths = Array.isArray(files) ? files : [];
+  if (!paths.length) {
+    showToast('Nothing to paste · copy a photo first');
+    return;
+  }
+  await runPhotoTransfer({ paths, destination, mode: 'copy' });
 }
 
 /* ---------- Folder actions ---------- */
@@ -1441,7 +1495,7 @@ $('photoDefaultApps').addEventListener('click', async () => {
 photoSlideshowTop.addEventListener('click', openSlideshow);
 photosSelectButton.addEventListener('click', () => setSelectMode(!state.selectMode));
 photosDeleteButton.addEventListener('click', () => void deleteSelectedPhotos());
-photosCopyButton.addEventListener('click', () => void transferSelected('copy'));
+photosCopyButton.addEventListener('click', () => void copySelectedPhotos());
 photosShareButton.addEventListener('click', () => void shareSelectedPhotos());
 photosAddButton.addEventListener('click', event => {
   event.stopPropagation();
@@ -1486,6 +1540,11 @@ document.addEventListener('keydown', event => {
     return;
   }
   const typing = event.target instanceof HTMLElement && event.target.matches('input, select, textarea');
+  if ((event.key === 'v' || event.key === 'V') && (event.ctrlKey || event.metaKey) && !typing) {
+    event.preventDefault();
+    void pasteClipboardPhotos();
+    return;
+  }
   if (state.selectMode && !typing) {
     if (event.key === 'Escape') {
       event.preventDefault();

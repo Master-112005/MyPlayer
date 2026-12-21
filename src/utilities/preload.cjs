@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('player', {
   getPhotoBasic: filePath => ipcRenderer.invoke('photo-basic', filePath),
   revealPhoto: filePath => ipcRenderer.invoke('photo-reveal', filePath),
   trashPhotos: paths => ipcRenderer.invoke('photo-trash', paths),
+  copyPhotos: paths => ipcRenderer.invoke('photo-copy', paths),
+  getClipboardPhotos: () => ipcRenderer.invoke('photo-clipboard-files'),
   sharePhotos: paths => ipcRenderer.invoke('photo-share', paths),
   choosePhotoDestination: () => ipcRenderer.invoke('choose-photo-destination'),
   scanPhotoTransfer: payload => ipcRenderer.invoke('photo-transfer-scan', payload),
