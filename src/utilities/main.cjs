@@ -1397,8 +1397,11 @@ ipcMain.handle('photo-trash', async (event, paths) => {
   return { trashed, failed };
 });
 ipcMain.handle('choose-photo-destination', async event => {
-  if (!mainWindow || event.sender !== mainWindow.webContents) return null;
-  const result = await dialog.showOpenDialog(mainWindow, {
+  const fromMain = mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
+  const fromViewer = photoWindow && !photoWindow.isDestroyed() && event.sender === photoWindow.webContents;
+  if (!fromMain && !fromViewer) return null;
+  const parent = fromViewer ? photoWindow : mainWindow;
+  const result = await dialog.showOpenDialog(parent, {
     title: 'Choose a destination folder',
     buttonLabel: 'Choose folder',
     properties: ['openDirectory']
@@ -1406,7 +1409,9 @@ ipcMain.handle('choose-photo-destination', async event => {
   return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
 });
 ipcMain.handle('photo-transfer-scan', async (event, payload) => {
-  if (!mainWindow || event.sender !== mainWindow.webContents) return null;
+  const fromMain = mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
+  const fromViewer = photoWindow && !photoWindow.isDestroyed() && event.sender === photoWindow.webContents;
+  if (!fromMain && !fromViewer) return null;
   const destination = typeof payload?.destination === 'string' && path.isAbsolute(payload.destination)
     ? path.resolve(payload.destination)
     : '';
@@ -1455,7 +1460,9 @@ ipcMain.handle('photo-transfer-scan', async (event, payload) => {
   return { destination, ready, conflicts, blocked };
 });
 ipcMain.handle('photo-transfer', async (event, payload) => {
-  if (!mainWindow || event.sender !== mainWindow.webContents) return null;
+  const fromMain = mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
+  const fromViewer = photoWindow && !photoWindow.isDestroyed() && event.sender === photoWindow.webContents;
+  if (!fromMain && !fromViewer) return null;
   const mode = payload?.mode === 'copy' ? 'copy' : 'move';
   const onConflict = payload?.onConflict === 'replace' || payload?.onConflict === 'skip'
     ? payload.onConflict

@@ -31,6 +31,7 @@ const editHint = $('editHint');
 const fullscreenButton = $('fullscreenButton');
 const favoriteButton = $('favoriteButton');
 const deleteButton = $('deleteButton');
+const copyButton = $('copyButton');
 const shareButton = $('shareButton');
 
 const DIRECT_EXTENSIONS = new Set(['.jpg', '.jpeg', '.jpe', '.jfif', '.png', '.gif', '.webp', '.avif', '.bmp', '.ico', '.svg']);
@@ -704,6 +705,56 @@ function toggleFavorite() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Copying to another folder                                          */
+/* ------------------------------------------------------------------ */
+
+let copying = false;
+
+async function copyCurrent() {
+  if (!state.current || copying) return;
+  if (isEditing()) {
+    showToast('Save or discard your edit before copying');
+    return;
+  }
+  const path = state.current;
+  copying = true;
+  copyButton.disabled = true;
+  try {
+    const destination = await playerApi.choosePhotoDestination();
+    if (!destination) return;
+    const scan = await playerApi.scanPhotoTransfer({ paths: [path], destination });
+    if (!scan) {
+      showToast('That folder cannot be used as a destination');
+      return;
+    }
+    const ready = Array.isArray(scan.ready) ? scan.ready : [];
+    const conflicts = Array.isArray(scan.conflicts) ? scan.conflicts : [];
+    const blocked = Array.isArray(scan.blocked) ? scan.blocked : [];
+    if (!ready.length && !conflicts.length) {
+      showToast(blocked.length ? 'This photo is already in that folder' : 'Could not copy this photo');
+      return;
+    }
+    showToast('Copying photo…');
+    const result = await playerApi.transferPhotos({
+      paths: [path],
+      destination,
+      mode: 'copy',
+      onConflict: 'keep-both'
+    });
+    if (Array.isArray(result?.items) && result.items.length) {
+      showToast(`Copied to ${baseName(destination)}`);
+    } else {
+      showToast('Could not copy this photo');
+    }
+  } catch {
+    showToast('Could not copy this photo');
+  } finally {
+    copying = false;
+    copyButton.disabled = false;
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Sharing through the Windows share sheet                            */
 /* ------------------------------------------------------------------ */
 
@@ -800,6 +851,7 @@ function wireEvents() {
   fullscreenButton.addEventListener('click', toggleFullscreen);
   favoriteButton.addEventListener('click', toggleFavorite);
   deleteButton.addEventListener('click', () => void trashCurrent());
+  copyButton.addEventListener('click', () => void copyCurrent());
   shareButton.addEventListener('click', () => void shareCurrent());
   infoButton.addEventListener('click', () => toggleInfo());
   editButton.addEventListener('click', () => editor?.toggle());
@@ -874,6 +926,11 @@ function wireEvents() {
     if ((event.ctrlKey || event.metaKey) && event.shiftKey && (event.key === 's' || event.key === 'S')) {
       event.preventDefault();
       void shareCurrent();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && (event.key === 'c' || event.key === 'C')) {
+      event.preventDefault();
+      void copyCurrent();
       return;
     }
     switch (event.key) {
