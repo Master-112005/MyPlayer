@@ -13,7 +13,8 @@ const ui = {
   allSongsCard: $('allSongsCard'), favoritesCard: $('favoritesCard'), playlistDialog: $('playlistDialog'), playlistForm: $('playlistForm'), playlistMenuWrap: $('playlistMenuWrap'), playlistMenuButton: $('playlistMenuButton'), playlistMenu: $('playlistMenu'), playlistCoverGrid: $('playlistCoverGrid'), playlistMenuName: $('playlistMenuName'), playlistMenuSave: $('playlistMenuSave'), playlistMenuDelete: $('playlistMenuDelete'), recommendationsToggle: $('recommendationsToggle'),
   playlistName: $('playlistName'), cancelPlaylist: $('cancelPlaylist'), addPlaylistDialog: $('addPlaylistDialog'), addPlaylistForm: $('addPlaylistForm'), playlistChoices: $('playlistChoices'), cancelAddPlaylist: $('cancelAddPlaylist'), confirmationDialog: $('confirmationDialog'), confirmationTitle: $('confirmationTitle'), confirmationMessage: $('confirmationMessage'), nowPlayingPlay: $('nowPlayingPlay'),
   nowPlayingBar: $('nowPlayingBar'), nowPlayingTitle: $('nowPlayingTitle'), nowPlayingArtist: $('nowPlayingArtist'), nowPlayingArt: $('nowPlayingArt'),
-  miniQueueButton: $('miniQueueButton'), miniQueuePanel: $('miniQueue'), miniQueueList: $('miniQueueList'), miniQueueClose: $('miniQueueClose')
+  miniQueueButton: $('miniQueueButton'), miniQueuePanel: $('miniQueue'), miniQueueList: $('miniQueueList'), miniQueueClose: $('miniQueueClose'),
+  miniRiver: $('miniRiver')
 };
 let tracks = [];
 let folder = localStorage.getItem('musicFolder') || '';
@@ -130,6 +131,10 @@ let edgeFlowAngle = 0;
 let lastEdgeStyleTime = 0;
 let previousBass = 0;
 let previousVisualizerTime = 0;
+let miniRiverFrame = 0;
+let miniRiverEnergy = 0;
+let miniRiverBeat = 0;
+let miniRiverPreviousLevel = 0;
 // Spectrum bars: smoothed heights, falling peak caps and an adaptive gain so
 // quiet and loud tracks both fill the waveform.
 let barValues = new Float32Array(0), barPeaks = new Float32Array(0), barHold = new Float32Array(0);
@@ -624,6 +629,144 @@ function stopVisualizer() {
     else { barValues.fill(0); barPeaks.fill(0); clear(); }
   };
   requestAnimationFrame(settle);
+}
+/* Mini player water river: a soft ribbon of the cover colour drifting left to
+   right behind the compact card. Only bass-heavy hits push it harder. */
+function miniRiverColor(alpha, hueShift = 0) {
+  const light = document.documentElement.dataset.theme === 'light';
+  if (!visualizerTint) {
+    return light ? `rgba(88, 98, 112, ${alpha})` : `rgba(188, 198, 212, ${alpha})`;
+  }
+  const hue = Math.round((visualizerTint.hue + hueShift + 360) % 360);
+  const saturation = Math.round(Math.min(0.86, Math.max(0.42, visualizerTint.saturation * 0.95)) * 100);
+  const [low, high] = light ? [0.42, 0.58] : [0.54, 0.7];
+  const lightness = Math.round(Math.min(high, Math.max(low, visualizerTint.lightness)) * 100);
+  return `hsla(${hue}, ${saturation}%, ${lightness}%, ${alpha})`;
+}
+function drawMiniRiver(now, active = true) {
+  const canvas = ui.miniRiver;
+  if (!canvas) return;
+  const bounds = canvas.getBoundingClientRect();
+  if (bounds.width < 1 || bounds.height < 1) return;
+  const ratio = window.devicePixelRatio || 1;
+  const pixelWidth = Math.max(1, Math.round(bounds.width * ratio));
+  const pixelHeight = Math.max(1, Math.round(bounds.height * ratio));
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth; canvas.height = pixelHeight;
+  }
+  const context = canvas.getContext('2d');
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const width = bounds.width, height = bounds.height;
+  context.clearRect(0, 0, width, height);
+
+  let energyTarget = 0;
+  if (active && analyser) {
+    const levels = new Uint8Array(analyser.frequencyBinCount);
+    analyser.getByteFrequencyData(levels);
+    // Follow the backing track, not the lyrics: bass and high-end instruments
+    // carry the river, while the vocal midrange is heavily de-emphasised.
+    const binHz = (visualizerContext ? visualizerContext.sampleRate : 44100) / analyser.fftSize;
+    let weighted = 0, weightSum = 0;
+    for (let i = 1; i < levels.length; i++) {
+      const hz = i * binHz;
+      const weight = hz < 160 ? 1 : hz < 3500 ? 0.12 : 0.7;
+      const value = levels[i] / 255;
+      weighted += value * value * weight;
+      weightSum += weight;
+    }
+    const rms = Math.sqrt(weighted / Math.max(1, weightSum));
+    const rise = rms - miniRiverPreviousLevel;
+    miniRiverPreviousLevel = rms;
+    energyTarget = Math.min(1, Math.max(0, (rms - 0.04) / 0.3));
+    if (rms > 0.09 && rise > 0.012) miniRiverBeat = Math.min(1, miniRiverBeat + Math.min(0.5, rise * 3 + 0.08));
+    else miniRiverBeat *= 0.92;
+  } else {
+    miniRiverBeat *= 0.9;
+    miniRiverPreviousLevel = 0;
+  }
+  miniRiverEnergy += (energyTarget - miniRiverEnergy) * (energyTarget > miniRiverEnergy ? 0.2 : 0.05);
+  const energy = miniRiverEnergy;
+  const pulse = Math.min(1, miniRiverBeat);
+  const light = document.documentElement.dataset.theme === 'light';
+  const t = now / 1000;
+  const boost = energy * 0.65 + pulse * 0.35;
+  const layers = [
+    { y: 0.6, amp: 0.085, thick: 0.24, speed: 0.5, alpha: 0.3, hue: 0, phase: 0 },
+    { y: 0.73, amp: 0.11, thick: 0.2, speed: 0.34, alpha: 0.2, hue: 14, phase: 1.7 },
+    { y: 0.46, amp: 0.06, thick: 0.16, speed: 0.68, alpha: 0.15, hue: -12, phase: 3.1 }
+  ];
+  context.save();
+  context.globalCompositeOperation = light ? 'source-over' : 'screen';
+  context.lineJoin = 'round';
+  layers.forEach((layer, index) => {
+    const amp = height * (layer.amp + boost * 0.26);
+    const baseY = height * layer.y;
+    const wavelength = width * (0.92 + index * 0.22);
+    // The river always moves at its own steady pace; music only changes its shape and glow.
+    const phase = t * layer.speed + layer.phase;
+    const top = [], bottom = [];
+    const step = Math.max(4, width / 48);
+    for (let x = -step; x <= width + step; x += step) {
+      const nx = x / width;
+      const wave =
+        Math.sin(nx * Math.PI * 2 * (width / wavelength) - phase) * amp +
+        Math.sin(nx * Math.PI * 2 * 2.2 + phase * 0.75 + layer.phase) * amp * 0.34;
+      const swell = height * (layer.thick + energy * 0.13 + pulse * 0.09) *
+        (0.72 + 0.28 * Math.sin(nx * Math.PI * 2 * 1.6 + phase * 0.6));
+      top.push([x, baseY + wave - swell / 2]);
+      bottom.push([x, baseY + wave + swell / 2]);
+    }
+    const alpha = Math.min(0.68, layer.alpha * (0.55 + energy * 0.95 + pulse * 0.45) * (light ? 0.7 : 1));
+    const gradient = context.createLinearGradient(0, 0, width, 0);
+    gradient.addColorStop(0, miniRiverColor(alpha * 0.2, layer.hue));
+    gradient.addColorStop(0.28, miniRiverColor(alpha * 0.8, layer.hue));
+    gradient.addColorStop(0.55, miniRiverColor(alpha, layer.hue));
+    gradient.addColorStop(0.82, miniRiverColor(alpha * 0.75, layer.hue));
+    gradient.addColorStop(1, miniRiverColor(alpha * 0.15, layer.hue));
+    context.fillStyle = gradient;
+    context.shadowColor = miniRiverColor(0.28 + energy * 0.25, layer.hue);
+    context.shadowBlur = 10 + pulse * 20;
+    context.beginPath();
+    top.forEach(([x, y], i) => (i ? context.lineTo(x, y) : context.moveTo(x, y)));
+    for (let i = bottom.length - 1; i >= 0; i--) context.lineTo(bottom[i][0], bottom[i][1]);
+    context.closePath();
+    context.fill();
+    // A thin bright crest makes the flowing water edge catch the light.
+    context.shadowBlur = 6 + pulse * 14;
+    context.strokeStyle = miniRiverColor(Math.min(0.55, 0.12 + energy * 0.25 + pulse * 0.2), layer.hue);
+    context.lineWidth = 1 + pulse * 1.2;
+    context.beginPath();
+    top.forEach(([x, y], i) => (i ? context.lineTo(x, y) : context.moveTo(x, y)));
+    context.stroke();
+  });
+  context.restore();
+}
+function startMiniRiver() {
+  if (!miniMode || !ui.miniRiver || miniRiverFrame) return;
+  if (reduceMotion) { drawMiniRiver(performance.now(), false); return; }
+  if (!analyser && !audio.paused) startVisualizer();
+  miniRiverEnergy = 0;
+  miniRiverBeat = 0;
+  miniRiverPreviousLevel = 0;
+  const tick = now => {
+    if (!miniMode) { miniRiverFrame = 0; return; }
+    miniRiverFrame = requestAnimationFrame(tick);
+    drawMiniRiver(now, !audio.paused && Boolean(analyser));
+  };
+  miniRiverFrame = requestAnimationFrame(tick);
+}
+function stopMiniRiver(clear = true) {
+  cancelAnimationFrame(miniRiverFrame);
+  miniRiverFrame = 0;
+  miniRiverEnergy = 0;
+  miniRiverBeat = 0;
+  miniRiverPreviousLevel = 0;
+  if (!clear) return;
+  const canvas = ui.miniRiver;
+  if (!canvas) return;
+  const context = canvas.getContext('2d');
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.clearRect(0, 0, canvas.width, canvas.height);
 }
 function setTrackCount() {
   const playlist = playbackSource?.type === 'playlist' ? playlists.find(item => item.id === playbackSource.id) : null;
@@ -2337,6 +2480,8 @@ async function resizePlayer(mini, destination = 'player') {
     miniMode = appliedMode;
     shell.classList.toggle('mini-mode', miniMode);
     if (!audio.paused && analyser) drawVisualizer();
+    if (miniMode) startMiniRiver();
+    else stopMiniRiver();
     ui.modeToggle.title = miniMode ? 'Expand player' : 'Switch to mini player';
     ui.modeToggle.setAttribute('aria-label', ui.modeToggle.title);
     if (destination === 'home') showHome();
@@ -2655,7 +2800,7 @@ if (Number.isFinite(savedVolume) && localStorage.getItem('volume') !== null) {
   audio.volume = savedVolume / 100; ui.volumeBar.value = String(savedVolume); ui.volumeValue.textContent = String(savedVolume); paintRange(ui.volumeBar, savedVolume);
 } else paintRange(ui.volumeBar, 75);
 audio.addEventListener('play', () => {
-  setPlaying(true); startVisualizer(); renderQueue();
+  setPlaying(true); startVisualizer(); startMiniRiver(); renderQueue();
   const track = tracks[currentIndex];
   if (track) recommender.start(track.path);
   recommendationSessionPosition = audio.currentTime;
@@ -2736,7 +2881,7 @@ void window.player.getMiniMode().then(isMini => {
   shell.classList.toggle('mini-mode', miniMode);
   ui.modeToggle.title = miniMode ? 'Expand player' : 'Switch to mini player';
   ui.modeToggle.setAttribute('aria-label', ui.modeToggle.title);
-  if (miniMode) showPlayer();
+  if (miniMode) { showPlayer(); startMiniRiver(); }
 }).catch(error => {
   console.error('Could not restore native player mode:', error);
 }).finally(() => {
