@@ -85,6 +85,11 @@ contextBridge.exposeInMainWorld('player', {
   setVideoFullscreen: fullscreen => ipcRenderer.invoke('set-video-fullscreen', fullscreen),
   setVideoShrunk: shrunk => ipcRenderer.invoke('set-video-shrunk', shrunk),
   getVideoShrunk: () => ipcRenderer.invoke('get-video-shrunk'),
+  onVideoShrunkChanged: callback => {
+    const listener = (_event, shrunk) => callback(shrunk);
+    ipcRenderer.on('video-shrunk-changed', listener);
+    return () => ipcRenderer.removeListener('video-shrunk-changed', listener);
+  },
   getCinemaVolumeBoost: () => ipcRenderer.invoke('cinema-volume-boost-get'),
   setCinemaVolumeBoost: enabled => ipcRenderer.invoke('cinema-volume-boost-set', enabled),
   captionStatus: () => captionInvoke('caption-status'),

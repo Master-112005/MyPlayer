@@ -746,6 +746,7 @@ async function setFullscreen(requested) {
   try {
     await transitionFullscreenShade(true);
     const active = await window.player.setVideoFullscreen(requested);
+    if (active && shrunk) updateShrinkUi(false);
     updateFullscreenUi(Boolean(active));
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     if (Boolean(active) !== requested) reportError('Windows did not enter fullscreen mode. Try the fullscreen button again.');
@@ -842,6 +843,7 @@ async function setShrunk(requested) {
 window.player.getVideoShrunk?.().then(active => {
   if (active) updateShrinkUi(true);
 }).catch(() => {});
+window.player.onVideoShrunkChanged?.(active => updateShrinkUi(active));
 const volumeBoostToggle = $('volumeBoostToggle');
 const volumeWarning = $('volumeWarning');
 function setVolumeLimit(boostEnabled) {
@@ -1121,10 +1123,7 @@ document.addEventListener('keydown', event => {
   else if (key === 'm') { const wasMuted = muted; setVolume(wasMuted ? (previousVolumeLevel || 75) : 0); showKeyboardStatus(wasMuted ? 'Unmuted' : 'Muted'); }
   else if (key === 'v') void cycleTrack('sub', true);
   else if (key === 'b') void cycleTrack('audio', true);
-  else if (key === 'f') {
-    if (shrunk) void setShrunk(false).then(() => { if (!shrunk) return setFullscreen(true); });
-    else void setFullscreen(!fullscreen);
-  }
+  else if (key === 'f') void setFullscreen(shrunk ? true : !fullscreen);
   else if (key === 'i') void setShrunk(!shrunk).then(() => { if (!shrunk) showControls(); });
   else if (event.code === 'Escape') {
     if (fullscreen) void setFullscreen(false);

@@ -1888,12 +1888,19 @@ ipcMain.handle('set-video-fullscreen', async (event, fullscreen) => {
   if (fullscreen === videoWindowFullscreen || geometryBusy.has(window)) return videoWindowFullscreen;
   geometryBusy.add(window);
   try {
+    // Entering fullscreen from the mini player goes straight to the display:
+    // no intermediate restore to the normal player window on the way.
+    const fromShrunk = fullscreen && videoWindowShrunk;
     if (process.platform === 'win32') {
       if (fullscreen) {
-        videoWindowRestoreBounds = window.getBounds();
+        videoWindowRestoreBounds = fromShrunk ? (videoWindowPreShrinkBounds || window.getBounds()) : window.getBounds();
         videoWindowRestoreMaxSize = window.getMaximumSize();
         const displayBounds = screen.getDisplayMatching(window.getBounds()).bounds;
         await changeWindowGeometry(window, () => {
+          if (fromShrunk) {
+            videoWindowShrunk = false;
+            videoWindowPreShrinkBounds = null;
+          }
           window.setMaximumSize(displayBounds.width, displayBounds.height);
           videoWindowFullscreen = true;
           window.setKiosk(true);
@@ -1917,6 +1924,10 @@ ipcMain.handle('set-video-fullscreen', async (event, fullscreen) => {
         videoWindowRestoreMaxSize = null;
       }
     } else {
+      if (fromShrunk) {
+        videoWindowShrunk = false;
+        videoWindowPreShrinkBounds = null;
+      }
       videoWindowFullscreen = fullscreen;
       window.setFullScreen(fullscreen);
       if (fullscreen) {
@@ -1926,6 +1937,7 @@ ipcMain.handle('set-video-fullscreen', async (event, fullscreen) => {
       } else window.setAlwaysOnTop(videoWindowShrunk, videoWindowShrunk ? 'floating' : 'normal');
     }
     if (window.isDestroyed()) return false;
+    if (fromShrunk) window.webContents.send('video-shrunk-changed', false);
     window.webContents.send('video-fullscreen-changed', videoWindowFullscreen);
     return videoWindowFullscreen;
   } finally {
