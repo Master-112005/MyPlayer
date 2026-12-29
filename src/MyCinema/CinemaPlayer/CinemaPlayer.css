@@ -854,6 +854,11 @@ html.fullscreen-mode .player:after {
 html.fullscreen-mode mpv-video {
   border-radius: 0;
 }
+/* Hide the pointer together with the controls while fullscreen is idle. */
+html.fullscreen-mode.controls-hidden,
+html.fullscreen-mode.controls-hidden * {
+  cursor: none !important;
+}
 /* Shrunk mini player: only the restore and close buttons appear on hover. */
 html.is-shrinking .player .auto-hide {
   opacity: 0;

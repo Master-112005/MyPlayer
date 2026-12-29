@@ -343,6 +343,7 @@ function showControls() {
   clearTimeout(leaveTimer);
   clearTimeout(keyboardStatusTimer);
   $('keyboardStatus').classList.remove('visible');
+  document.documentElement.classList.remove('controls-hidden');
   controls.forEach(control => control.classList.remove('faded'));
   clearTimeout(hideTimer);
   hideTimer = setTimeout(hideControls, 5000);
@@ -356,6 +357,7 @@ function hideControls() {
   // Keep the sheet open (and the toolbar visible) while the user is reading
   // settings; closing it restarts the auto-hide timer.
   if (!$('playerSettings').classList.contains('hidden')) return;
+  document.documentElement.classList.add('controls-hidden');
   controls.forEach(control => control.classList.add('faded'));
   $('trackMenu').classList.add('hidden');
   closePlayerSettings();
