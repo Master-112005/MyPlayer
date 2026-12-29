@@ -1119,7 +1119,10 @@ document.addEventListener('keydown', event => {
   else if (key === 'm') { const wasMuted = muted; setVolume(wasMuted ? (previousVolumeLevel || 75) : 0); showKeyboardStatus(wasMuted ? 'Unmuted' : 'Muted'); }
   else if (key === 'v') void cycleTrack('sub', true);
   else if (key === 'b') void cycleTrack('audio', true);
-  else if (key === 'f') { if (!shrunk) void setFullscreen(!fullscreen); }
+  else if (key === 'f') {
+    if (shrunk) void setShrunk(false).then(() => { if (!shrunk) return setFullscreen(true); });
+    else void setFullscreen(!fullscreen);
+  }
   else if (key === 'i') void setShrunk(!shrunk).then(() => { if (!shrunk) showControls(); });
   else if (event.code === 'Escape') {
     if (fullscreen) void setFullscreen(false);
